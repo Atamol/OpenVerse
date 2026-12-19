@@ -23,6 +23,7 @@ src/OpenVerse.Api/data/*
 !src/OpenVerse.Api/data/leader_skin_list.json
 
 analysis/
+testdecks/
 tests/Shadowverse/
 
 src/OpenVerse.Engine/lib/

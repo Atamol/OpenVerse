@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>openverse-selfplay</AssemblyName>
+    <RootNamespace>OpenVerse.SelfPlay</RootNamespace>
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\OpenVerse.Common\OpenVerse.Common.csproj" />
+    <ProjectReference Include="..\..\src\OpenVerse.Battle\OpenVerse.Battle.csproj" />
+    <ProjectReference Include="..\..\src\OpenVerse.Engine\OpenVerse.Engine.csproj" />
+  </ItemGroup>
+
+  <Import Project="..\..\src\EngineHost.targets" />
+
+</Project>
