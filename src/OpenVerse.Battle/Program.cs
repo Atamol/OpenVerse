@@ -10,8 +10,7 @@ public partial class BattleServer
 
     public static void Main(string[] args) => CreateApp(args).Run();
 
-    // Boot the engine off the same card master the API serves. Failure is never fatal: the relay is what actually
-    // carries battles today, and a host that has not built the engine assemblies should still run
+    // A host that never ran openverse-setup has no engine assemblies and still has to relay
     static void StartEngine(string dataDir)
     {
         var gz = Path.Combine(dataDir, "card_master_full.csv.gz");
@@ -26,9 +25,9 @@ public partial class BattleServer
             var t0 = DateTime.UtcNow;
             var csv = sr.ReadToEnd();
 
-            // the role is printed so an env var that silently failed to parse is not mistaken for one that took
+            // Printed so an env var that failed to parse, or a client the patch no longer fits, does not go unnoticed
             Console.WriteLine(Engine.ShadowBridge.Init(csv)
-                ? $"Engine: ready in {(DateTime.UtcNow - t0).TotalMilliseconds:F0}ms, role={Engine.ShadowBridge.Role} (engine.txt)"
+                ? $"Engine: ready in {(DateTime.UtcNow - t0).TotalMilliseconds:F0}ms, role={Engine.ShadowBridge.Role} (engine.txt), client={Engine.ClientImage.Describe()}, memory for {Engine.ShadowBridge.MaxRooms?.ToString() ?? "any number of"} rooms"
                 : $"Engine: off ({Engine.ShadowBridge.Failure})");
         }
         catch (Exception e) { Console.WriteLine($"Engine: boot threw ({e.Message})"); }
@@ -38,9 +37,8 @@ public partial class BattleServer
     {
         var builder = WebApplication.CreateBuilder(args);
         var app = builder.Build();
-        // A silent network loss (cable pull) never sends FIN/RST, so ReceiveAsync would block forever and the peer's
-        // disconnect would stay invisible. The client (BestHTTP) answers Ping with Pong off its receive thread, so a
-        // ping/pong keepalive surfaces the dead transport well inside the client's 95s BattleStop
+        // A pulled cable sends no FIN, so without pings ReceiveAsync blocks forever and the peer never hears of it.
+        // BestHTTP answers them off its receive thread, and both limits fit inside the client's 95s BattleStop
         app.UseWebSockets(new WebSocketOptions
         {
             KeepAliveInterval = TimeSpan.FromSeconds(15),
@@ -48,16 +46,21 @@ public partial class BattleServer
         });
 
         var sessions = new SessionManager();
-        // same db the API writes resolved decks into (both processes run from the release dir)
+        // The API writes the resolved decks into the same db
         var dbPath = Environment.GetEnvironmentVariable("OPENVERSE_DECK_DB")
             ?? Path.Combine(AppContext.BaseDirectory, "openverse.db");
-        // same data dir the API serves the card master from (both processes run from the release dir)
         var dataDir = Path.Combine(AppContext.BaseDirectory, "data");
         var hub = new BattleHub(sessions, new BattleDeckStore(dbPath), BaseCardIdMap.Load(dataDir), CardCostMap.Load(dataDir));
 
-        // The client's own battle engine, running headless. Loading is separate from trusting it: how far it is
-        // believed comes from engine.txt, and a host without the (non-redistributable) assemblies just relays as before
         StartEngine(dataDir);
+
+        // A room id is all it takes to walk into a room, so the list takes the launcher's key. Coming from this machine
+        // proves nothing behind a tunnel
+        var key = Environment.GetEnvironmentVariable("OPENVERSE_ROOMS_KEY");
+        app.MapGet("/rooms", (HttpContext ctx) =>
+            string.IsNullOrEmpty(key) || ctx.Request.Headers["X-Rooms-Key"] != key
+                ? Results.NotFound()
+                : Results.Json(new { present = sessions.Rooms(), playing = Engine.ShadowBridge.Pool?.Rooms ?? [], max = Engine.ShadowBridge.MaxRooms }));
 
         app.Map("/{**_}", async (HttpContext ctx) =>
         {
@@ -78,8 +81,7 @@ public partial class BattleServer
                 if (Session.Chatty || pkt.EventName is not "alive")
                     Console.WriteLine($"[{s.Id}] event: {pkt.EventName ?? "(none)"} ackId={pkt.AckId} binaries={bin.Length}");
             };
-            // A handler that throws never relays its message, and the peer sits on the gap in its playSeq stream for the
-            // rest of the match, so one bad message desyncs everything after it. nothing observes these tasks, so say it
+            // Nothing else observes these tasks, and a message lost to a throw leaves the peer waiting on its playSeq
             session.OnMsg += (s, uri, payload, ackId) => _ = Observe(hub.Dispatch(s, uri, payload, ackId), s, uri);
             session.OnAliveEmit += s => _ = Observe(hub.Alive(s), s, "alive");
             sessions.Add(session);
@@ -91,6 +93,7 @@ public partial class BattleServer
                 try { await hub.PeerClosed(session); }
                 catch (Exception e) { Console.WriteLine($"[{session.Id}] peer-closed notify failed: {e.Message}"); }
                 sessions.Remove(session);
+                hub.SessionGone(session);
                 Console.WriteLine($"[{session.Id}] disconnect");
             }
         });

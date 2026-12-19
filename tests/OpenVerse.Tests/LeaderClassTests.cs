@@ -4,8 +4,6 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// The leader the battle shows comes from the battle_deck row the room writes. Counting it off the card ids is only a
-// guess, and on a deck that mixes classes the guess picks the majority and hands the player a leader they never chose
 [Collection("Sqlite")]
 public class LeaderClassTests : IDisposable
 {
@@ -32,13 +30,17 @@ public class LeaderClassTests : IDisposable
         try { File.Delete(_dbPath); } catch { }
     }
 
-    // class digit is the 100,000s place, so 100711010 is class 7 and 100811010 is class 8
+    // The 100,000s digit is the class
     static int[] MixedDeck() =>
         [.. Enumerable.Repeat(100711010, 30), .. Enumerable.Repeat(100811010, 10)];
 
-    string StartBattle(int storedClass, int[] cards)
+    string StartBattle(int storedClass, int[] cards, int skin = 0, int[]? randomSkins = null)
     {
-        _decks.Save(new Deck { UserKey = Owner, DeckNo = 1, Format = 2, ClassId = storedClass, CardIdArray = cards });
+        _decks.Save(new Deck
+        {
+            UserKey = Owner, DeckNo = 1, Format = 2, ClassId = storedClass, CardIdArray = cards,
+            LeaderSkinId = skin, IsRandomLeaderSkin = randomSkins is not null, LeaderSkinIdList = randomSkins ?? [],
+        });
         var room = _rooms.Create(Owner, 1, 1, 2, 0, false, false);
         _handler.Handle("/shadowverse/open_room/set_deck", """{"deck_no":1}""", Owner);
         _handler.Handle("/shadowverse/open_room_battle/do_matching", "{}", Owner);
@@ -52,7 +54,24 @@ public class LeaderClassTests : IDisposable
         var written = _battleDecks.Get(roomId, isOwner: true);
         Assert.NotNull(written);
         Assert.Equal(8, written!.ClassId);
-        Assert.Equal(8, written.CharaId);   // GetClassPrm throws on anything outside 1..8
+        Assert.Equal(8, written.CharaId);
+    }
+
+    // 4602 and 4102 are Royal skins in the client's class_chara_master
+    [Fact]
+    public void TheSkinTheDeckChoseIsTheLeader()
+    {
+        var written = _battleDecks.Get(StartBattle(storedClass: 2, MixedDeck(), skin: 4602), isOwner: true)!;
+        Assert.Equal(2, written.ClassId);
+        Assert.Equal(4602, written.CharaId);
+    }
+
+    [Fact]
+    public void ARandomDeckRollsOneOfItsSkins()
+    {
+        int[] skins = [4102, 4602];
+        var roomId = StartBattle(storedClass: 2, MixedDeck(), skin: 4102, randomSkins: skins);
+        Assert.Contains(_battleDecks.Get(roomId, isOwner: true)!.CharaId, skins);
     }
 
     [Fact]
@@ -73,7 +92,6 @@ public class LeaderClassTests : IDisposable
         Assert.Equal(cls, _battleDecks.Get(roomId, isOwner: true)!.ClassId);
     }
 
-    // a deck that never recorded one still has to produce a leader the client can resolve
     [Theory]
     [InlineData(0)]
     [InlineData(9)]

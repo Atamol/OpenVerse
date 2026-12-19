@@ -4,7 +4,7 @@ namespace OpenVerse.Engine;
 
 public static class ShadowBridge
 {
-    // everything above Observe is opt-in because it changes what players see
+    // Everything above Observe changes what players see, so it is opt-in
     public enum EngineRole { Off, Observe, AdviseCost, AnswerBlanks, DecideResult }
 
     public static EngineRole Role { get; private set; } = EngineRole.Observe;
@@ -13,10 +13,13 @@ public static class ShadowBridge
     public static MirrorPool? Pool { get; private set; }
     static ShadowMirror? _solo;
 
-    static int PairCap =>
-        int.TryParse(Environment.GetEnvironmentVariable("OPENVERSE_ENGINE_PAIRS"), out var n) && n > 0 ? n : 2;
+    static int? PairCap =>
+        int.TryParse(Environment.GetEnvironmentVariable("OPENVERSE_ENGINE_PAIRS"), out var n) && n > 0 ? n : null;
 
-    // before Init this is a mirror that is not Ready, so every call declines instead of throwing
+    // null with no engine, where a room costs next to nothing
+    public static int? MaxRooms => Pool?.MaxRooms;
+
+    // Before Init this is a mirror that is not Ready, so every call declines instead of throwing
     public static ShadowMirror Primary => Pair?.A ?? (_solo ??= new ShadowMirror("engine-0"));
 
     public static bool Ready => Primary.Ready;
@@ -31,12 +34,11 @@ public static class ShadowBridge
         if (Pair is { Ready: true }) return true;
         var p = MirrorPair.Boot(cardMasterCsv, "engine");
         Pair = p;
-        if (p.Ready) Pool = new MirrorPool(cardMasterCsv, PairCap);
+        if (p.Ready) Pool = new MirrorPool(cardMasterCsv, PairCap, warm: p);
         return p.Ready;
     }
 
-    // A refusal from the pool means no engine for that room, not fall back to the shared one. `?? Pair` read it the
-    // other way and put every room past the cap on one board
+    // A refusal means no engine for that room. Falling back to Pair would put every room past the limit on one board
     public static MirrorPair? For(string battleId) => Pool is { } pool ? pool.Rent(battleId) : Pair;
 
     public static void Release(string battleId) => Pool?.Release(battleId);
@@ -69,7 +71,7 @@ public static class ShadowBridge
                                            int timeoutMs = ShadowMirror.AnswerBudgetMs) =>
         Actor(isSelfPlayer).TryConditionAnswers(isSelfPlayer: true, cardIdx, specs, out entries, timeoutMs);
 
-    // A side is answered by the board that owns it, where the card is real rather than one of the forty dummies
+    // A side is answered by the board that owns it, as the other one holds dummies in its place
     static ShadowMirror Actor(bool isSelfPlayer) => Pair?.Actor(isSelfPlayer) ?? Primary;
 
     public static void CompareCost(bool isSelfPlayer, int idx, int? relayCost, Action<string> log) =>
@@ -81,7 +83,6 @@ public static class ShadowBridge
         return Pair is { } p && p.TryProject(isSelfPlayer, idx, out entry);
     }
 
-    // The actor's draws minus that receiver's, which only a pair can compute
     public static bool TrySpin(bool isSelfPlayer, out int spin)
     {
         spin = 0;

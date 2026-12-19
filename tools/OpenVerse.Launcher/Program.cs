@@ -36,10 +36,8 @@ static class Program
             return 0;
         }
 
-        // Root is what a person edits and keeps, Server is what the build produced. running from release/ puts the
-        // first beside the repo rather than inside a directory the next build deletes
         var baseDir = Layout.Root;
-        var joinHost = CmdHelper.ReadArg(args, Args.host) ?? ReadHostFile(baseDir);  // client mode: point the game at a host's server
+        var joinHost = CmdHelper.ReadArg(args, Args.host) ?? ReadHostFile(baseDir);
 
         if (!IsAdmin())
         {
@@ -49,9 +47,7 @@ static class Program
 
         try
         {
-            // One file per run, kept forever: a desync is usually noticed after the fact, and two rotating slots meant
-            // the run that showed it was gone by the time anyone looked. Build-release clears the directory when the
-            // build actually changed, so old logs never pile up against a server they no longer describe
+            // A desync is usually noticed late, so every run keeps its log until build-release sees a new build
             var logDir = Layout.InRoot("openverse_log");
             Directory.CreateDirectory(logDir);
             var logPath = Path.Combine(logDir, $"openverse_{DateTime.Now:yyyyMMdd-HHmmss}.log");
@@ -75,8 +71,7 @@ static class Program
         public override void Flush() { a.Flush(); b.Flush(); }
     }
 
-    // The game's own data folder (where the card-master cache lives). Decks go here rather than beside the exe so that
-    // replacing the OpenVerse folder with a new build never touches them - the same reason the cert lives outside it
+    // Decks live in the game's data folder, so replacing the OpenVerse folder with a new build never touches them
     static string GameDataDir(string[] args) =>
         CmdHelper.ReadArg(args, Args.client)
         ?? Environment.GetEnvironmentVariable("OPENVERSE_CLIENT_DATA")
@@ -110,7 +105,7 @@ static class Program
 
     static int RunHost(string baseDir, string[] args)
     {
-        // machine-wide (not per-user) so elevation resolves the same file regardless of account, and it survives a rebuild
+        // machine-wide, so an elevated run under another account finds it too and a new build leaves it alone
         var certPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenVerse", "openverse.pfx");
 
@@ -124,7 +119,7 @@ static class Program
             return 1;
         }
 
-        var advertise = CmdHelper.ReadArg(args, Args.advertise) ?? DetectLanIp();  // host's reachable IP so friends get a valid node_server_url
+        var advertise = CmdHelper.ReadArg(args, Args.advertise) ?? DetectLanIp();
 
         Process? server = null, battle = null;
         var hostsEdited = false;
@@ -133,11 +128,12 @@ static class Program
         {
             cert = CertGen.EnsureSelfSigned(certPath, CertPassword);
             InstallCert(cert);
-            File.WriteAllBytes(Path.Combine(baseDir, "openverse.cer"), cert.Export(X509ContentType.Cert));  // hand this to clients
+            File.WriteAllBytes(Path.Combine(baseDir, "openverse.cer"), cert.Export(X509ContentType.Cert));  // for clients that cannot fetch it
             EditHosts();
             hostsEdited = true;
-            battle = StartBattle(baseDir, deckDb);
-            server = StartServer(baseDir, advertise, certPath, deckDb);
+            var roomsKey = Guid.NewGuid().ToString("N");
+            battle = StartBattle(baseDir, deckDb, roomsKey);
+            server = StartServer(baseDir, advertise, certPath, deckDb, roomsKey);
             Console.WriteLine("server up on 80/443, battle on 3001.");
             Process.Start(new ProcessStartInfo($"steam://rungameid/{SteamAppId}") { UseShellExecute = true });
             Console.WriteLine("launched Shadowverse. close the game to stop.");
@@ -174,8 +170,8 @@ static class Program
             }
             cert = X509CertificateLoader.LoadCertificateFromFile(local);
         }
-        // The host serves the load/index, so it has to be told what to call this machine - it can't read this machine's
-        // username.txt or Steam install. do it before the hosts redirect, while {host} still resolves normally
+        // The host cannot read this machine's username.txt or Steam install. Runs before the hosts redirect, while
+        // {host} still resolves
         RegisterName(baseDir, host);
         PushDecks(baseDir, host);
         var hostsEdited = false;
@@ -216,14 +212,14 @@ static class Program
         catch (Exception e) { Console.WriteLine($"could not send decks ({e.Message}); the host may not have them."); }
     }
 
-    // the raw IP is used on purpose: hosts is still redirected at this point
+    // hosts is still redirected at this point, so this takes the raw IP
     static void PullDecks(string baseDir, string host)
     {
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
             var json = http.GetStringAsync($"http://{host}/openverse/decks").GetAwaiter().GetResult();
-            if (json.Trim() is "" or "[]") return;  // nothing to save; keep the previous file
+            if (json.Trim() is "" or "[]") return;  // nothing to save, so keep the previous file
             File.WriteAllText(DeckFile(baseDir), json);
             Console.WriteLine("saved your decks locally.");
         }
@@ -243,12 +239,11 @@ static class Program
         catch (Exception e) { Console.WriteLine($"could not register name with {host} ({e.Message}); the host will generate one."); }
     }
 
-    // host.txt is what this was called before, and someone who already put an address in one should keep joining
+    // host.txt still works, or an install that has one would stop joining
     static string? ReadHostFile(string baseDir) =>
         ReadSetting(baseDir, "join_host.txt") ?? ReadSetting(baseDir, "host.txt");
 
-    // elevation goes through ShellExecute, which drops the environment, so a setting given as an env var never reaches
-    // the elevated run. One line in a file next to the exe survives and works from a double-click
+    // Elevation goes through ShellExecute, which drops the environment, so an env var never reaches the elevated run
     static string? ReadSetting(string baseDir, string name)
     {
         var f = Path.Combine(baseDir, name);
@@ -293,7 +288,7 @@ static class Program
             store.Open(OpenFlags.ReadWrite);
             if (store.Certificates.Contains(cert)) store.Remove(cert);
         }
-        catch { /* leave it if removal fails */ }
+        catch { }
     }
 
     static string HostsPath =>
@@ -328,10 +323,8 @@ static class Program
 
     static string AddBlock(string content, IEnumerable<string> hosts, string ip)
     {
-        // both redirected names still have AAAA records, so an IPv4-only entry is no redirect on a machine with working
-        // IPv6: the A lookup is answered here, the AAAA lookup falls through to real DNS and reaches the dead official
-        // server. Pin v6 alongside. Host mode -> ::1. Join mode knows only the host's v4, so point v6 at a black hole
-        // (::) instead so the name still cannot escape
+        // Both names still have AAAA records, so with an IPv4-only entry a machine on IPv6 reaches the dead official
+        // server. A joining machine only knows the host's v4, so v6 goes to a black hole (::)
         var v6 = ip == "127.0.0.1" ? "::1" : "::";
         var sb = new StringBuilder(RemoveBlock(content).TrimEnd('\r', '\n'));
         sb.Append('\n').Append($"# >>> {Marker} >>>\n");
@@ -376,12 +369,12 @@ static class Program
         catch { return null; }
     }
 
-    static Process StartServer(string baseDir, string? advertise, string certPath, string deckDb)
+    static Process StartServer(string baseDir, string? advertise, string certPath, string deckDb, string roomsKey)
     {
         var overridePath = Environment.GetEnvironmentVariable("OPENVERSE_SERVER");
         var exe = Layout.InServer("OpenVerse.Api.exe");
         ProcessStartInfo psi;
-        if (overridePath is { } o)  // dev: a .dll runs via dotnet, an .exe directly
+        if (overridePath is { } o)  // dev only
             psi = o.EndsWith(".dll") ? new ProcessStartInfo("dotnet", $"\"{o}\"") : new ProcessStartInfo(o);
         else if (File.Exists(exe))
             psi = new ProcessStartInfo(exe);
@@ -391,13 +384,15 @@ static class Program
         psi.Environment["OPENVERSE_LISTEN"] = "1";
         psi.Environment["OPENVERSE_CERT"] = certPath;
         psi.Environment["OPENVERSE_DECK_DB"] = deckDb;
-        if (advertise is not null) psi.Environment["OPENVERSE_NODE_URL"] = $"{advertise}:3001";  // battle server address friends connect to
+        psi.Environment["OPENVERSE_ROOMS_URL"] = "http://127.0.0.1:3001/rooms";
+        psi.Environment["OPENVERSE_ROOMS_KEY"] = roomsKey;
+        if (advertise is not null) psi.Environment["OPENVERSE_NODE_URL"] = $"{advertise}:3001";
         psi.UseShellExecute = false;
         psi.WorkingDirectory = Layout.Server;
         return StartWithTee(psi);
     }
 
-    static Process StartBattle(string baseDir, string deckDb)
+    static Process StartBattle(string baseDir, string deckDb, string roomsKey)
     {
         var exe = Layout.InServer("OpenVerse.Battle.exe");
         if (!File.Exists(exe))
@@ -406,12 +401,16 @@ static class Program
         var psi = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Layout.Server };
         psi.Environment["ASPNETCORE_URLS"] = "http://0.0.0.0:3001";
         psi.Environment["OPENVERSE_DECK_DB"] = deckDb;
-        // ships with the build rather than being edited per machine, so it sits with the servers, not with join_host.txt
+        psi.Environment["OPENVERSE_ROOMS_KEY"] = roomsKey;
+        // engine.txt ships with the build, so it sits with the servers and not beside join_host.txt
         if (ReadSetting(Layout.Server, "engine.txt") is { } role)
         {
             psi.Environment["OPENVERSE_ENGINE_ROLE"] = role;
             Console.WriteLine($"engine role: {role} (from engine.txt)");
         }
+        // engine.txt only names a role, so a host that never ran setup still reports one while nothing answers
+        if (!File.Exists(Layout.InServer("Assembly-CSharp.dll")))
+            Console.WriteLine("engine: not set up, so matches with other players will fall out of sync. Run openverse-setup first");
         return StartWithTee(psi);
     }
 

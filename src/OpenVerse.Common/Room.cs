@@ -15,6 +15,7 @@ public sealed class Room
     public bool CanFriendWatch { get; set; }
     public bool CanGuildWatch { get; set; }
     public string NodeServerUrl { get; set; } = "";
+    public long CreatedAt { get; } = Environment.TickCount64;
 }
 
 public sealed class RoomStore
@@ -41,10 +42,18 @@ public sealed class RoomStore
                 CanGuildWatch = canGuildWatch,
                 NodeServerUrl = NodeServerUrl,
             };
-            if (_rooms.TryAdd(roomId, room)) return room;
+            if (_rooms.TryAdd(roomId, room))
+            {
+                // a room a crash left open, which FindByOwner and FindByUser could pick instead
+                foreach (var (id, old) in _rooms)
+                    if (old != room && old.OwnerUdid == ownerUdid) _rooms.TryRemove(id, out _);
+                return room;
+            }
         }
         throw new InvalidOperationException("failed to allocate a unique room_id");
     }
+
+    public IEnumerable<Room> All => _rooms.Values;
 
     public Room? Get(string roomId) => _rooms.TryGetValue(roomId, out var r) ? r : null;
 

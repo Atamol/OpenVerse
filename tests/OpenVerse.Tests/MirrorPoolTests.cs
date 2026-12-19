@@ -2,8 +2,7 @@ using OpenVerse.Engine;
 
 namespace OpenVerse.Tests;
 
-// A pair holds one battle at a time, so two rooms playing at once need two. before the pool they shared one board and
-// answered each other's questions with no sign of it
+// A pair holds one battle at a time, and two rooms on one board answer each other's questions with no sign of it
 [Collection("Engine")]
 public class MirrorPoolTests
 {
@@ -34,8 +33,7 @@ public class MirrorPoolTests
         Assert.Equal(1, pool.Built);
     }
 
-    // over the cap a battle relays with no engine, which is what it did before the pool existed. sharing a board would
-    // be worse than having none
+    // Past the limit a battle relays with no engine, since sharing a board is worse than having none
     [Fact]
     public void OverTheCapNoPairIsHandedOut()
     {
@@ -46,21 +44,19 @@ public class MirrorPoolTests
         Assert.Null(pool.Rent("room-2"));
     }
 
-    // The relay never calls Rent, it calls For, and testing only Rent let `?? Pair` hand the shared board to every room
-    // past the cap. The cap itself is not asserted here: ShadowBridge.Init is idempotent, so whichever test reaches it
-    // first fixes the pool size for the run. what has to hold at any cap is that two rooms never share a board
+    // The relay calls For and never Rent. How many boards it hands out is up to the machine the tests run on
     [Fact]
     public void TheBridgeNeverHandsTwoRoomsTheSameBoard()
     {
         if (Csv() is not { } csv) return;
         Assert.True(ShadowBridge.Init(csv), ShadowBridge.Failure);
 
-        var rooms = Enumerable.Range(1, 6).Select(i => $"share-{i}").ToArray();
+        var rooms = Enumerable.Range(1, 3).Select(i => $"share-{i}").ToArray();
         try
         {
             var handed = rooms.Select(ShadowBridge.For).ToArray();
 
-            Assert.Contains(handed, p => p is null);   // the cap is enforced at all
+            Assert.NotNull(handed[0]);
             var live = handed.Where(p => p is not null).ToArray();
             Assert.Equal(live.Length, live.Distinct().Count());
         }
@@ -70,7 +66,6 @@ public class MirrorPoolTests
         }
     }
 
-    // the whole reason for pooling: a released pair comes back warm rather than costing another engine boot
     [Fact]
     public void AReleasedPairIsReusedRatherThanRebuilt()
     {
@@ -95,6 +90,87 @@ public class MirrorPoolTests
         Assert.Equal(1, pool.Rented);
         pool.Release("room-1");
         Assert.Equal(0, pool.Rented);
+    }
+
+    const long MB = 1L << 20;
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1024, 0)]              // all of it is the spare
+    [InlineData(1024 + 249, 0)]
+    [InlineData(1024 + 250, 1)]
+    [InlineData(1024 + 250 * 40, 40)]
+    public void TheMemoryLeftDecidesHowManyRooms(long freeMB, int rooms)
+    {
+        using var pool = new MirrorPool("", available: () => freeMB * MB, held: () => 0);
+        Assert.Equal(rooms, pool.MaxRooms);
+    }
+
+    [Fact]
+    public void OnlyTheCapLimitsAMachineThatDoesNotSay()
+    {
+        using var open = new MirrorPool("", available: () => null);
+        using var capped = new MirrorPool("", cap: 3, available: () => null);
+        using var tight = new MirrorPool("", cap: 3, available: () => (1024 + 250) * MB, held: () => 0);
+        Assert.Null(open.MaxRooms);
+        Assert.Equal(3, capped.MaxRooms);
+        Assert.Equal(1, tight.MaxRooms);
+    }
+
+    [Fact]
+    public void WhatAPairStillGrowsIntoIsNotFree()
+    {
+        if (Csv() is not { } csv) return;
+        long held = 0, free = (1024 + 250 + 120) * MB;
+        using var pool = new MirrorPool(csv, available: () => free, held: () => held);
+        Assert.Equal(1, pool.MaxRooms);
+        Assert.NotNull(pool.Rent("room-1"));
+
+        held = 130 * MB;
+        free = (1024 + 260) * MB;
+        Assert.Equal(1, pool.MaxRooms);
+        held = 250 * MB;
+        Assert.Equal(2, pool.MaxRooms);
+        free = 0;
+        Assert.Equal(1, pool.MaxRooms);
+    }
+
+    // The room was let in while there was space, and the spare is for what came up since
+    [Fact]
+    public void AnOpenRoomMayTakeTheSpare()
+    {
+        if (Csv() is not { } csv) return;
+        var free = 300 * MB;
+        using var pool = new MirrorPool(csv, available: () => free, held: () => 0);
+        Assert.Equal(0, pool.MaxRooms);
+        Assert.NotNull(pool.Rent("room-1"));
+        Assert.Null(pool.Rent("room-2"));
+    }
+
+    [Fact]
+    public void ThePairTheBridgeBootedIsTheFirstRooms()
+    {
+        if (Csv() is not { } csv) return;
+        var warm = MirrorPair.Boot(csv, "warm");
+        Assert.True(warm.Ready, warm.Failure);
+        var free = 0L;
+        using var pool = new MirrorPool(csv, warm: warm, available: () => free, held: () => 500 * MB);
+        Assert.Equal(1, pool.MaxRooms);
+        Assert.Same(warm, pool.Rent("room-1"));
+        Assert.Null(pool.Rent("room-2"));
+        // The boot already used 130 MB, and the other 120 are still to come
+        free = (1024 + 250 + 119) * MB;
+        Assert.Equal(1, pool.MaxRooms);
+        free = (1024 + 250 + 120) * MB;
+        Assert.Equal(2, pool.MaxRooms);
+    }
+
+    [Fact]
+    public void LinuxSaysWhatIsAvailableInKilobytes()
+    {
+        Assert.Equal(7340032L * 1024, HostMemory.ParseMemInfo(["MemTotal:       16309460 kB", "MemFree:          200000 kB", "MemAvailable:    7340032 kB"]));
+        Assert.Null(HostMemory.ParseMemInfo(["MemTotal:       16309460 kB"]));
+        if (OperatingSystem.IsWindows()) Assert.True(HostMemory.Available() > 0);
     }
 
     [Fact]

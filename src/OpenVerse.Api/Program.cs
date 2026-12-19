@@ -7,7 +7,7 @@ using OpenVerse.Common;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// tests leave OPENVERSE_LISTEN unset so WebApplicationFactory keeps its TestServer (real launch binds 80 + 443)
+// Tests leave OPENVERSE_LISTEN unset so WebApplicationFactory keeps its TestServer
 byte[] certDer = [];
 if (Environment.GetEnvironmentVariable("OPENVERSE_LISTEN") == "1")
 {
@@ -15,7 +15,7 @@ if (Environment.GetEnvironmentVariable("OPENVERSE_LISTEN") == "1")
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenVerse", "openverse.pfx");
     var certPassword = Environment.GetEnvironmentVariable("OPENVERSE_CERT_PW") ?? "openverse";
     using (var cert = CertGen.EnsureSelfSigned(certPath, certPassword))
-        certDer = cert.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Cert);  // served at /openverse.cer for auto-trust
+        certDer = cert.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Cert);
     builder.WebHost.ConfigureKestrel(options =>
     {
         options.ListenAnyIP(80);
@@ -39,14 +39,13 @@ var bundleDir = Environment.GetEnvironmentVariable("OPENVERSE_BUNDLE_DIR")
     ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         "AppData", "LocalLow", "Cygames", "Shadowverse");
 
-// the client's own copy is the better skeleton: its hashes may be poisoned but the names and categories survive
+// The hashes in the client's own copy may be poisoned, but its names and categories survive
 var clientManifestDir = Path.Combine(bundleDir, "manifest");
 var serveManifestDir = Directory.Exists(clientManifestDir)
     && Directory.EnumerateFiles(clientManifestDir, "*assetmanifest").Any()
     ? clientManifestDir : manifestDir;
 
-// the client writes a BOM every time it saves a manifest, so handing its own file back grows it by 3 bytes a launch and
-// the strays end up glued to the first row's name (the parser only eats one)
+// The client adds a BOM on every save and its parser eats only one, so unstripped ones pile up in the first row's name
 static byte[] ReadManifest(string file)
 {
     var b = File.ReadAllBytes(file);
@@ -93,7 +92,7 @@ if (Directory.Exists(bundleDir) && manifestBytes.Count > 0)
         {
             var parts = line.Split(',');
             if (parts.Length < 2) continue;
-            // audio manifests prefix the name with a cache-subdir (b/, s/, v/) that the cached filename lacks
+            // Audio manifests prefix the name with a cache subdir (b/, s/, v/), which the cached file name lacks
             var name = parts[0];
             var slash = name.LastIndexOf('/');
             if (slash >= 0) name = name[(slash + 1)..];
@@ -102,8 +101,7 @@ if (Directory.Exists(bundleDir) && manifestBytes.Count > 0)
     Console.WriteLine($"Bundles: {index.Count} files indexed ({index.Hashed} hashed), {rewritten} manifest rows matched, {deferred} not on this machine");
 }
 
-// The client never caches manifest_assetmanifest (it refetches it to check for updates), so it has to be built here.
-// sizes in this one are bytes, not the MiB the sub-manifests use
+// The client never caches manifest_assetmanifest, so it has to be built here. Its sizes are bytes and not MiB
 byte[] SynthesizeManifestOfManifests()
 {
     var stubTop = Path.Combine(manifestDir, "manifest_assetmanifest");
@@ -159,7 +157,7 @@ if (File.Exists(introPath))
         string Str(System.Text.Json.JsonElement e, string k) => e.TryGetProperty(k, out var v) ? v.GetString() ?? "" : "";
         int Int(System.Text.Json.JsonElement e, string k, int def) => e.TryGetProperty(k, out var v) ? v.GetInt32() : def;
         var decks = s.GetProperty("decks").EnumerateArray().Select(e => new IntroDeck(
-            e.GetProperty("name").GetString() ?? "デッキ",
+            e.GetProperty("name").GetString() ?? "デッキ / Deck",
             e.GetProperty("clan").GetInt32(),
             e.GetProperty("format").GetInt32(),
             [.. e.GetProperty("card_ids").EnumerateArray().Select(c => c.GetInt32())],
@@ -194,7 +192,7 @@ var rooms = new RoomStore
     NodeServerUrl = Environment.GetEnvironmentVariable("OPENVERSE_NODE_URL") ?? "127.0.0.1:3001",
 };
 var battleDeckStore = new BattleDeckStore(dbPath);
-var roomHandler = new RoomHandler(rooms, users, deckStore, battleDeckStore);
+var roomHandler = new RoomHandler(rooms, users, deckStore, battleDeckStore, RoomLimit.FromEnvironment());
 
 var dataDir = Path.Combine(AppContext.BaseDirectory, "data");
 var cardDataPath = Path.Combine(dataDir, "shadowverse_ja.json");
@@ -233,11 +231,10 @@ var tnKeysPath = Path.Combine(dataDir, "tn_keys.txt");
 var tnKeys = File.Exists(tnKeysPath)
     ? File.ReadLines(tnKeysPath).Select(l => l.Trim()).Where(l => l.Length > 0).ToHashSet()
     : new HashSet<string>();
-// premium (foil) off by default: no shimmer on the pristine client, breaks related-card nav, and its
-// interleaved rows disturb the collection sort. OPENVERSE_PREMIUM=1 to opt in
+// off by default, since a stock client draws no shimmer, related-card navigation breaks and the extra rows upset the
+// collection sort
 var premiumEnabled = Environment.GetEnvironmentVariable("OPENVERSE_PREMIUM") == "1";
-// The full card_master (all cards incl. sets 130-132, authentic voice cues)
-// preferred over the shadowverse_ja.json reconstruction, which stopped at set 129 and mis-mapped voices
+// The shadowverse_ja.json reconstruction stops at set 129 and maps some voices wrong, so it is only the fallback
 var realMasterGz = Path.Combine(dataDir, "card_master_full.csv.gz");
 string cardCsv;
 if (File.Exists(realMasterGz))
@@ -263,9 +260,8 @@ string Hash(string csv) => "openverse-" + Convert.ToHexString(System.Security.Cr
 var cardMasterPayload = CardMasterCodec.Encode(cardCsv);
 var cardMasterHash = Hash(cardCsv);
 
-// The client caches the master under its hash, so the locked and unlocked hashes have to differ or a flip keeps
-// serving the copy already on disk. The payload carries two masters and every deck screen is hardwired to the
-// first, so the flattened clan goes there and the second stays real for the battle
+// The client caches the master under its hash, so a flip needs a different one. Every deck screen reads the first of
+// the two masters, so the flattened clan goes there and the second stays real for the battle
 var editorCsv = UnlimitedUnlock.ClearClan(UnlimitedUnlock.ClearResurgent(cardCsv));
 var unlockedMasterPayload = CardMasterCodec.Encode(editorCsv, cardCsv);
 var unlockedMasterHash = Hash(editorCsv);
@@ -328,7 +324,6 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
         udids.TryGetValue(sid, out udid);
 
     Console.WriteLine($"\n{req.Method} {path}  ({body.Length} bytes) udid={udid}");
-    // bind whoever this box registered (or the host, over loopback) to the udid, so every screen shows the same name
     if (udid is not null)
     {
         var ip = context.Connection.RemoteIpAddress;
@@ -349,7 +344,6 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
         {
             reqJson = WireCodec.DecodeRequest(body, udid);
             Console.WriteLine($"  req: {reqJson}");
-            // the client's own desync verdict rides in here, one long string among the rest of its log
             foreach (var ce in ClientLog.Read(reqJson))
             {
                 conductErrors++;
@@ -359,8 +353,8 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
         catch (Exception e) { Console.WriteLine($"  decode failed: {e.Message}"); }
     }
 
-    // A joining client's launcher posts its own name here (plain HTTP, same as the cert fetch), since this side cannot
-    // read that machine's name.txt or Steam install. keyed by source IP: the game then connects from the same box
+    // This side cannot read a joining machine's name, so its launcher posts it. Keyed by IP, as the game connects from
+    // the same box
     if (path.Equals("/openverse/name", StringComparison.OrdinalIgnoreCase))
     {
         var ip = context.Connection.RemoteIpAddress?.ToString();
@@ -374,8 +368,7 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
         return;
     }
 
-    // A client's decks live on its own machine, not on whoever it happened to join. push before the game starts (the
-    // udid is not known yet, so hold it by IP), pull after it exits
+    // The udid is not known before the game starts, so pushed decks wait under the IP
     if (path.Equals("/openverse/decks", StringComparison.OrdinalIgnoreCase))
     {
         var ip = context.Connection.RemoteIpAddress?.ToString();
@@ -395,8 +388,8 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
         return;
     }
 
-    // The editor only ever offers the deck's own class, so a mixed-class deck has to arrive as a code instead.
-    // DeckCreateMenuUI checks only that each id exists in the master
+    // The editor offers only the deck's own class, so a mixed-class deck comes in as a code. DeckCreateMenuUI checks
+    // only that each id is in the master
     if (path.Equals("/openverse/deckcode", StringComparison.OrdinalIgnoreCase))
     {
         var (rc, minted) = deckCodeHandler.Handle(System.Text.Encoding.UTF8.GetString(body));
@@ -446,7 +439,7 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
         return;
     }
 
-    // deck_code (dead portal backend), self-hosted: request is raw msgpack, reply is base64(msgpack) of { data_headers, data }
+    // This route is not encrypted: the request is raw msgpack, the reply base64 msgpack
     if (DeckCodeHandler.CanHandle(path))
     {
         string reqMp;
@@ -476,7 +469,7 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
     string Response(string p, string? json, string userKey)
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        // SignUpTask reads viewer_id/short_udid/udid from data_headers (not data), and aborts if the udid isn't its own
+        // SignUpTask reads the ids from data_headers and not data, and aborts on a udid that is not its own
         if (p.Contains("tool/signup"))
         {
             var u = users.GetOrCreate(userKey);
@@ -487,7 +480,7 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
         string handler;
         var resultCode = 1;
         if (DeckHandler.CanHandle(p) && json is not null) { handler = "deck"; data = deckHandler.Handle(p, json, userKey); }
-        else if (RoomHandler.CanHandle(p) && json is not null) { handler = "room"; data = roomHandler.Handle(p, json, userKey, context.Connection.RemoteIpAddress?.ToString() ?? ""); }
+        else if (RoomHandler.CanHandle(p) && json is not null) { handler = "room"; (resultCode, data) = roomHandler.Handle(p, json, userKey, context.Connection.RemoteIpAddress?.ToString() ?? ""); }
         else if (GuildHandler.CanHandle(p)) { handler = "guild"; (resultCode, data) = guildHandler.Handle(p, userKey); }
         else if (p.Contains("immutable_data/card_master"))
         {
@@ -505,14 +498,13 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
                 raw = raw.Replace("\"unlimited_restricted_base_card_id_list\": {}", "\"unlimited_restricted_base_card_id_list\": " + unlockedRestrictedJson);
             var deckGroups = deckHandler.BuildLoadIndexDeckGroups(userKey);
             var deckGroupsInner = deckGroups.Substring(1, deckGroups.Length - 2);
-            // open_battle_field_id_list: without it the battle scene NREs in CalculationRandomStage at start
+            // Without open_battle_field_id_list the battle scene NREs in CalculationRandomStage
             const string battleFields = "[1,2,3,4,5,6,7,10,18,30,31,41,43,51,61,71]";
             var hash = unlocked ? unlockedMasterHash : cardMasterHash;
             var cards = unlocked ? unlockedUserCardListJson : userCardListJson;
             data = raw.TrimEnd().EndsWith("}")
                 ? raw.TrimEnd().TrimEnd('}') + $",\"card_master_hash\":\"{hash}\",\"user_card_list\":{cards},\"open_battle_field_id_list\":{battleFields},{deckGroupsInner}}}"
                 : raw;
-            // from here the running client is on this value, and the switch cannot reach it again until it comes back
             unlockStore.MarkServed(userKey);
         }
         else if (p.Contains("mypage/index"))
@@ -520,8 +512,7 @@ app.MapMethods("/{**path}", ["GET", "POST"], async context =>
             handler = "stub:mypage_index";
             data = WithName(stubs.GetValueOrDefault("mypage_index", "{}"), userKey);
             guildHandler.ArmFromHome(userKey);
-            // The login bonus prompt carries a back-to-title button and BackToTitle is SoftwareReset.exec, the only
-            // server-reachable way back through login, where the card master and load/index are read
+            // The login bonus prompt has a back-to-title button, the only way to send a client back through login
             if (unlockStore.ReloadPending(userKey) && data.TrimEnd().EndsWith("}"))
             {
                 data = data.TrimEnd().TrimEnd('}') + ",\"can_give_daily_login_bonus\":true}";
