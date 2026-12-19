@@ -21,8 +21,18 @@ public static class CardMasterBuilder
         ["フォロワー"] = 1, ["アミュレット"] = 2, ["スペル"] = 4,
     };
 
-    // *10 so the client's resource_card_id / 10 art recovery still resolves the normal art
+    // The client finds the normal art by resource_card_id / 10
     public static long FoilId(int normalId) => normalId * 10L;
+
+    // CardHashId, which the deck QR code names a card by
+    const string HashDigits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
+
+    public static string CardHash(long id)
+    {
+        var s = "";
+        do { s = HashDigits[(int)(id % 64)] + s; id /= 64; } while (id > 0);
+        return s;
+    }
 
     static bool IsBuildable(int id) => id / 1_000_000 is >= 100 and <= 129;
 
@@ -51,7 +61,7 @@ public static class CardMasterBuilder
             rows.Add(vals);
             if (premium && IsBuildable(id)) rows.Add(FoilVals(vals, id));
         }
-        // row order IS the collection order (client sorts by CSV position), so cost-first mixes classes per band
+        // The client lists the collection in row order
         rows.Sort((a, b) =>
         {
             int c = int.Parse(a[10]).CompareTo(int.Parse(b[10])); if (c != 0) return c;   // cost
@@ -67,16 +77,16 @@ public static class CardMasterBuilder
     {
         var f = (string[])normal.Clone();
         f[0] = FoilId(id).ToString();  // card_id
-        f[1] = "0";                    // foil_card_id (a foil has no further foil)
+        f[1] = "0";                    // foil_card_id
         f[4] = "1";                    // is_foil
-        f[63] = id.ToString();         // base_card_id -> normal
-        f[64] = id.ToString();         // normal_card_id -> normal
-        f[65] = id.ToString();         // resource_card_id -> normal
-        f[78] = FoilId(id).ToString(); // CardHashId
+        f[63] = id.ToString();         // base_card_id
+        f[64] = id.ToString();         // normal_card_id
+        f[65] = id.ToString();         // resource_card_id
+        f[78] = CardHash(FoilId(id));  // CardHashId
         return f;
     }
 
-    // skip multi-trait (・) traits: their comma-joined TN ids would break the CSV row
+    // The comma-joined TN ids of a multi-trait (・) card would break the CSV row
     static string TribeNameId(string trait, HashSet<string> tnKeys)
     {
         if (string.IsNullOrEmpty(trait) || trait == "-" || trait.Contains('・')) return "";
@@ -136,9 +146,9 @@ public static class CardMasterBuilder
         vals[26] = t is not null ? t[1] : "";
         vals[60] = t is not null ? t[2] : "";
         vals[61] = t is not null ? t[3] : "";
-        // only mark CV when the card has playable cues, else a voice mark with nothing to play
+        // A CV name with no cues shows a voice mark with nothing to play
         vals[74] = cvIds.Contains(id) && voiceCues.ContainsKey(id) ? $"CV_{id}" : "";
-        // quote each so the cue comma-list survives the CSV parse
+        // quoted, since a cue list holds commas
         if (voiceCues.TryGetValue(id, out var vc) && vc.Length > 0)
         {
             var v = ClassifyVoiceCues(vc);
@@ -147,9 +157,9 @@ public static class CardMasterBuilder
         vals[63] = id.ToString();
         vals[64] = id.ToString();
         vals[65] = id.ToString();
-        vals[78] = id.ToString();
-        // alt rows: remap only base_card_id (shares the base's 3-copy limit), keep normal/resource self
-        // else the art bundle path (from normal_card_id) loads the base and the alt renders black
+        vals[78] = CardHash(id);
+        // An alt shares only base_card_id, for the 3-copy limit. With the base's normal_card_id it renders black, as
+        // the art path comes from that
         if (id / 1_000_000 is >= 701 and <= 720
             && card.TryGetProperty("alts_", out var altsArr) && altsArr.ValueKind == JsonValueKind.Array)
             foreach (var a in altsArr.EnumerateArray())

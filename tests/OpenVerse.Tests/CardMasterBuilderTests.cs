@@ -32,7 +32,7 @@ public class CardMasterBuilderTests
         var cols = BuildFromJson(json).TrimEnd('\n').Split(',');
         Assert.Equal("100011010", cols[0]);   // card_id
         Assert.Equal("10000", cols[2]);       // card_set_id (100 - 100 + 10000)
-        Assert.Equal("CN_100011010", cols[3]);   // card_name id -> text bundle key CN_<id>
+        Assert.Equal("CN_100011010", cols[3]);   // card_name, the text bundle key
         Assert.Equal("1", cols[6]);           // char_type: follower
         Assert.Equal("2", cols[7]);           // clan: royal
         Assert.Equal("5", cols[10]);          // cost
@@ -41,6 +41,22 @@ public class CardMasterBuilderTests
         Assert.Equal("7", cols[13]);          // evo_atk
         Assert.Equal("7", cols[14]);          // evo_life
         Assert.Equal("4", cols[16]);          // rarity: legend
+    }
+
+    // values from the client's own card master
+    [Theory]
+    [InlineData(130114010, "7mM7Q")]
+    [InlineData(930844060, "tUusS")]
+    [InlineData(717111010, "glZxY")]
+    public void CardHashMatchesTheDeckQrCode(int id, string hash) => Assert.Equal(hash, CardMasterBuilder.CardHash(id));
+
+    [Fact]
+    public void ReconstructedRowsCarryTheQrHash()
+    {
+        var json = """
+        {"130114010":{"id_":130114010,"name_":"h","craft_":"エルフ","rarity_":"レジェンド","type_":"フォロワー","pp_":3,"baseAtk_":3,"baseDef_":3,"evoAtk_":5,"evoDef_":5,"trait_":"-","expansion_":"x","baseEffect_":"-","baseFlair_":"-","evoEffect_":"-","evoFlair_":"-","rotation_":false,"tokens_":[],"alts_":[]}}
+        """;
+        Assert.Equal("7mM7Q", BuildFromJson(json).TrimEnd('\n').Split(',')[78]);
     }
 
     [Fact]
