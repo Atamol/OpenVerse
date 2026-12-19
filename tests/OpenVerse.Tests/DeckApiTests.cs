@@ -52,7 +52,7 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
         return JsonDocument.Parse(backJson).RootElement.GetProperty("data");
     }
 
-    // load/index splices user_card_list + sleeves into the stub by string concat, so this also proves the blob stays valid JSON
+    // load/index is spliced together as strings, so this also proves the result is valid JSON
     [Fact]
     public async Task LoadIndexGrantsSleevesAndAlt()
     {
@@ -65,8 +65,8 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
         var ids = new HashSet<long>();
         foreach (var c in data.GetProperty("user_card_list").EnumerateArray())
             ids.Add(c.GetProperty("card_id").GetInt64());
-        Assert.Contains(705114010L, ids);        // alt illustration of 100114010
-        Assert.DoesNotContain(1001140100L, ids); // no foil ids: premium is off by default
+        Assert.Contains(705114010L, ids);        // alt art of 100114010
+        Assert.DoesNotContain(1001140100L, ids); // a foil, off by default
     }
 
     [Fact]
@@ -106,7 +106,7 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
             using var doc = JsonDocument.Parse(handler.IntroduceDeckInfo("""{"series_id":1}"""));
             var root = doc.RootElement;
             Assert.Equal(1, root.GetProperty("series_id").GetInt32());
-            Assert.Equal(2, root.GetProperty("series_list").GetArrayLength());  // both periods listed
+            Assert.Equal(2, root.GetProperty("series_list").GetArrayLength());
             var decks = root.GetProperty("display_deck_list");
             Assert.Equal(1, decks.GetArrayLength());
             Assert.Equal("Fairy Forestcraft", decks[0].GetProperty("deck_name").GetString());
@@ -127,7 +127,7 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
         {
             var store = new DeckStore(dbp);
             int[] official = [100411010, 100411010, 100411020];
-            // an old seeded starter (named スターター) and a deck the user made themselves
+            // an old starter, and a deck of the user's own
             store.Save(new Deck { UserKey = "u", DeckNo = 1, Format = 1, ClassId = 4, DeckName = "スターター", CardIdArray = [1, 2, 3] });
             store.Save(new Deck { UserKey = "u", DeckNo = 2, Format = 1, ClassId = 4, DeckName = "mine", CardIdArray = [7, 8] });
             List<OpenVerse.Common.DefaultDeckBuilder.DefaultDeck> starters = [new(4, official)];
@@ -135,8 +135,10 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
 
             handler.BuildLoadIndexDeckGroups("u");
 
-            Assert.Equal(official, store.Get("u", 1)!.CardIdArray);  // starter upgraded to official cards
-            Assert.Equal([7, 8], store.Get("u", 2)!.CardIdArray);    // user's own deck left alone
+            Assert.Equal(official, store.Get("u", 1)!.CardIdArray);
+            Assert.Equal("スターター / Starter", store.Get("u", 1)!.DeckName);
+            Assert.Equal([7, 8], store.Get("u", 2)!.CardIdArray);
+            Assert.Equal("mine", store.Get("u", 2)!.DeckName);
         }
         finally { SqliteConnection.ClearAllPools(); try { File.Delete(dbp); } catch { } }
     }
@@ -152,15 +154,15 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
             var roster = """[{"practice_id":1,"class_id":1,"ai_deck_level":106,"ai_logic_level":2,"ai_max_life":20}]""";
             var h = new OpenVerse.Api.PracticeHandler(roster, deck);
 
-            using var info = JsonDocument.Parse(h.Handle("practice/info", "u"));   // roster array as-is
+            using var info = JsonDocument.Parse(h.Handle("practice/info", "u"));
             Assert.Equal(106, info.RootElement[0].GetProperty("ai_deck_level").GetInt32());
 
-            using var dl = JsonDocument.Parse(h.Handle("practice/deck_list", "u")); // deck groups + maintenance
+            using var dl = JsonDocument.Parse(h.Handle("practice/deck_list", "u"));
             Assert.True(dl.RootElement.TryGetProperty("user_deck_rotation", out _));
             Assert.True(dl.RootElement.TryGetProperty("maintenance_card_list", out _));
 
             Assert.Equal("{}", h.Handle("practice/start", "u"));
-            using var fin = JsonDocument.Parse(h.Handle("practice/finish", "u"));    // result shape the client reads
+            using var fin = JsonDocument.Parse(h.Handle("practice/finish", "u"));
             Assert.True(fin.RootElement.TryGetProperty("reward_list", out _));
             Assert.True(fin.RootElement.TryGetProperty("class_level", out _));
         }
@@ -171,7 +173,7 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
     public async Task InfoOnEmptyReturnsGroups()
     {
         var data = await Call("/shadowverse/deck/info", new { deck_format = 0 });
-        // each group carries the trailing empty "create new" slot even with no stored decks
+        // Each group carries the trailing empty "create new" slot even with no stored decks
         var rot = data.GetProperty("user_deck_rotation");
         Assert.Equal(1, rot.GetArrayLength());
         Assert.Equal(1, data.GetProperty("user_deck_unlimited").GetArrayLength());
@@ -204,7 +206,7 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
         });
         var data = await Call("/shadowverse/deck/info", new { deck_format = 1 });
         var list = data.GetProperty("user_deck_list");
-        Assert.Equal(2, list.GetArrayLength());   // saved deck + trailing create-new slot
+        Assert.Equal(2, list.GetArrayLength());   // with the trailing create-new slot
         Assert.Equal("dragon", list[0].GetProperty("deck_name").GetString());
         Assert.Equal(4, list[0].GetProperty("class_id").GetInt32());
         Assert.Equal(3, list[0].GetProperty("card_id_array").GetArrayLength());
@@ -244,7 +246,7 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
             rotation_id = "",
         });
         var after = await Call("/shadowverse/deck/info", new { deck_format = 1 });
-        // only the trailing create-new slot is left
+        // Only the trailing create-new slot is left
         Assert.Equal(1, after.GetProperty("user_deck_list").GetArrayLength());
     }
 

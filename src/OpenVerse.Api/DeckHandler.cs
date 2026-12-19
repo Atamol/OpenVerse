@@ -3,7 +3,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Api;
 
-// Format: 1 = rotation, 2 = unlimited
+// Format 1 is rotation, 2 unlimited
 public sealed record IntroDeck(string Name, int Clan, int Format, int[] CardIds, int ThumbnailCardId,
     string PlayerName, string Introduction);
 public sealed record IntroSeries(int SeriesId, string SeriesName, List<IntroDeck> Decks,
@@ -21,6 +21,10 @@ public sealed class DeckHandler
         [39] = "user_deck_avatar",
     };
 
+    // The server doesn't read the client's text language, so the name carries both
+    const string StarterName = "スターター / Starter";
+    const string LegacyStarterName = "スターター";
+
     readonly DeckStore _store;
     readonly object[] _defaultDeckList;
     readonly List<DefaultDeckBuilder.DefaultDeck> _starters;
@@ -35,7 +39,7 @@ public sealed class DeckHandler
         _defaultDeckList = _starters.Select((d, i) => (object)new
         {
             deck_no = 900000 + i,
-            deck_name = "スターター",
+            deck_name = StarterName,
             class_id = d.ClassId,
             sub_class_id = 10,
             card_id_array = d.CardIdArray,
@@ -52,8 +56,7 @@ public sealed class DeckHandler
         }).ToArray();
     }
 
-    // the client NREs in the deck editor on an empty custom-deck group (DeckListUpdate skips count==0),
-    // so seed a starter per format to keep each group non-empty
+    // The deck editor NREs on an empty custom-deck group, since DeckListUpdate skips count==0
     public string BuildLoadIndexDeckGroups(string userKey)
     {
         MigrateStarters(userKey);
@@ -67,24 +70,22 @@ public sealed class DeckHandler
         });
     }
 
-    // the client turns the first empty slot into the "create new" button, so every list needs a trailing empty slot
+    // The client turns the first empty slot into the "create new" button, so every list needs a trailing empty slot
     object[] DeckListWithEmptySlot(string userKey, int format) =>
         [.. _store.List(userKey, format).Select(ToJson), ToJson(new Deck { Format = format })];
 
-    // upgrade the seeded "スターター" decks to the official ones (match by name, rewrite only when cards differ)
     void MigrateStarters(string userKey)
     {
         if (_starters.Count == 0) return;
         var official = _starters.GroupBy(d => d.ClassId).ToDictionary(g => g.Key, g => g.First().CardIdArray);
         foreach (var deck in _store.List(userKey))
         {
-            if (deck.DeckName != "スターター") continue;
+            if (deck.DeckName is not (StarterName or LegacyStarterName)) continue;
             if (!official.TryGetValue(deck.ClassId, out var off)) continue;
-            if (!deck.CardIdArray.SequenceEqual(off))
-            {
-                deck.CardIdArray = off;
-                _store.Save(deck);
-            }
+            if (deck.DeckName == StarterName && deck.CardIdArray.SequenceEqual(off)) continue;
+            deck.DeckName = StarterName;
+            deck.CardIdArray = off;
+            _store.Save(deck);
         }
     }
 
@@ -98,22 +99,22 @@ public sealed class DeckHandler
                 DeckNo = _store.NextDeckNo(userKey, format),
                 Format = format,
                 ClassId = d.ClassId,
-                DeckName = "スターター",
+                DeckName = StarterName,
                 CardIdArray = d.CardIdArray,
             });
     }
 
-    // falls back to sample starter decks when no intro data is loaded
     public string IntroduceDeckInfo(string reqJson)
     {
         if (_introSeries.Count == 0)
         {
-            var starters = _starters.Select((d, i) => IntroEntry(800000 + i, 2, d.ClassId, "サンプルデッキ",
-                d.CardIdArray, d.CardIdArray.Length > 0 ? d.CardIdArray[0] : 0, "OpenVerse", "全カード解放環境のサンプルデッキ")).ToArray();
+            var starters = _starters.Select((d, i) => IntroEntry(800000 + i, 2, d.ClassId, "サンプルデッキ / Sample deck",
+                d.CardIdArray, d.CardIdArray.Length > 0 ? d.CardIdArray[0] : 0, "OpenVerse",
+                "全カード解放環境のサンプルデッキ\nSample deck for a server with every card unlocked")).ToArray();
             return Serialize(new Dictionary<string, object>
             {
                 ["series_id"] = 1, ["display_format"] = 2, ["display_deck_list"] = starters,
-                ["series_list"] = new[] { (object)new { series_id = 1, series_name = "サンプル", is_ts_rotation = 0 } },
+                ["series_list"] = new[] { (object)new { series_id = 1, series_name = "サンプル / Sample", is_ts_rotation = 0 } },
             });
         }
         using var doc = JsonDocument.Parse(reqJson);
@@ -179,7 +180,7 @@ public sealed class DeckHandler
         };
     }
 
-    // client parses practice/deck_list with the same ParseDeckInfoResponceData as deck/info, so use that shape
+    // The client parses practice/deck_list with deck/info's ParseDeckInfoResponceData
     public string PracticeDeckList(string userKey) => Info(userKey, 0);
 
     string Info(string userKey, int deckFormat)
@@ -261,6 +262,7 @@ public sealed class DeckHandler
     {
         var d = MustGet(userKey, GetInt(root, "deck_no"));
         d.LeaderSkinId = GetInt(root, "leader_skin_id");
+        d.IsRandomLeaderSkin = false;
         _store.Save(d);
         return Serialize(new Dictionary<string, object> { ["user_deck"] = ToJson(d) });
     }
@@ -319,7 +321,7 @@ public sealed class DeckHandler
             ["is_recommend"] = 0,
             ["create_deck_time"] = d.CreatedAt.ToString("yyyy-MM-dd HH:mm:ss"),
         };
-        // omit rotation_id when null. GetValueOrDefault(...,null).ToString() NREs on a JSON null value
+        // The client calls ToString() on the value unchecked, so a JSON null here is an NRE there
         if (d.RotationId is not null) o["rotation_id"] = d.RotationId;
         return o;
     }
