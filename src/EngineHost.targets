@@ -1,20 +1,21 @@
 <Project>
 
-  <!-- ShadowBridge loads OpenVerse.EngineHost.dll by path, so it has to sit beside whatever is running. It is copied
-       rather than carried as content by OpenVerse.Engine because content items are evaluated before OpenVerse.EngineHost
-       has been built. Imported by every project that runs the shadow: the server and the tests. -->
+  <!-- The DLLs are copied and not shipped as content, since content items are evaluated before either is built -->
 
   <PropertyGroup>
     <EngineHostDll>$(MSBuildThisFileDirectory)OpenVerse.EngineHost\bin\$(Configuration)\net48\OpenVerse.EngineHost.dll</EngineHostDll>
+    <UnityShimDll>$(MSBuildThisFileDirectory)OpenVerse.UnityShim\bin\$(Configuration)\net48\UnityEngine.CoreModule.dll</UnityShimDll>
   </PropertyGroup>
 
   <Target Name="CopyEngineHost" AfterTargets="Build" Condition="Exists('$(EngineHostDll)')">
     <Copy SourceFiles="$(EngineHostDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(UnityShimDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(UnityShimDll)')" />
   </Target>
 
-  <!-- beside the exe, not inside it: a single-file bundle is not reachable by LoadFrom -->
+  <!-- LoadFrom cannot reach into a single-file exe, so these go beside it -->
   <Target Name="PublishEngineHost" AfterTargets="Publish" Condition="Exists('$(EngineHostDll)')">
     <Copy SourceFiles="$(EngineHostDll)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(UnityShimDll)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="Exists('$(UnityShimDll)')" />
   </Target>
 
 </Project>

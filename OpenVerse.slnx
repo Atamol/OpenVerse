@@ -4,6 +4,7 @@
     <Project Path="src/OpenVerse.Battle/OpenVerse.Battle.csproj" />
     <Project Path="src/OpenVerse.Common/OpenVerse.Common.csproj" />
     <Project Path="src/OpenVerse.Engine/OpenVerse.Engine.csproj" />
+    <Project Path="src/OpenVerse.UnityShim/OpenVerse.UnityShim.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenVerse.Tests/OpenVerse.Tests.csproj" />
