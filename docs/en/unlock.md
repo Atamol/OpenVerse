@@ -2,70 +2,73 @@
 
 # Unlimited unlock
 
-The guild button on the home screen is the switch for the Unlimited deckbuilding limits. Each press flips it, and while it is on:
+Removes the deckbuilding limits in Unlimited. The guild button on the home screen switches it on and off. While it is on:
 
-- Resurgent cards are legal in Unlimited
-- A deck may hold up to 40 copies of the same card
-- The deck editor's card list carries every class
+- Resurgent cards can be used in Unlimited
+- A deck can hold up to 40 copies of the same card
+- The deck editor lists cards of every class
 
-The 40-card deck size is unchanged and no other format is affected.
+A deck is still 40 cards. The Resurgent ban and the copy limit are only lifted in Unlimited, but cards of every class are also listed in the deck editor for the other formats.
 
 ## Using it
 
-Press guild on the home screen and the guild search list holds a single row reading `アンリミテッド解放: ON` or `OFF`. That is the current state, and going back home and opening guild again puts it back.
+1. Press the guild button on the home screen. The setting switches, and the `Guilds` tab shows the new state as `アンリミテッド解放 / Unlimited unlock: ON` or `OFF`
+2. Go back to the home screen and press `Title` in the dialog
+3. Log in again, and the setting is applied
 
-Only arriving from home flips it. The 申請中 tab re-issues `guild/info` from `GuildApply.OpenCategory`, so flipping on every one of those would undo the press the moment the user looked around.
+Pressing the guild button again switches it back. The state is saved on the server per player and doesn't affect other players on the same host.
 
-The state is stored per player on the server, so nobody else on the same host is affected.
+## When it switches
 
-## When it takes effect
+It only switches when the guild screen is opened from the home screen. The client also sends `guild/info` when the `Requests Sent` tab is opened (`GuildApply.OpenCategory`), and that doesn't switch it.
 
-The client reads the card master and `load/index` once at login and never re-reads them, so the screen you flipped it on is still running the old rules and the row says `(未反映)`.
+## When it is applied
 
-Return home and a dialog appears, and its back-to-title button lands the change when you come back in. The wording is the login bonus text, but the button runs `SoftwareReset.exec()`, which is the only route back through login the server can reach.
+The client only reads the card master (the base data of every card) and `load/index` (the player's data) at login. After a switch, the list says `(未反映 / pending)` until the player logs in again.
 
-## The buttons inside the guild screen
+The login bonus dialog is used to get the player to log in again. Its text is the login bonus one, but the button calls `SoftwareReset.exec()`, which goes back to the title screen.
 
-Guild is not implemented, so nothing in there does anything. Create, join, invite, leave and chat all answer `result_code` 2054 (`GUILD_MAINTENANCE`) and the client puts up a maintenance dialog that closes. The list reads come back empty but successful, so moving between tabs raises no dialog.
+## Buttons on the guild screen
 
-Putting 2054 in `feature_maintenance_list` would grey the buttons out instead (`MaintenanceButton` calls `SetObjectToGrey`, which also disables the collider). But which buttons carry that component lives in the scene rather than the code, and if the home guild button has one the switch itself stops responding.
-
-## Every class in one deck
-
-The client holds two card masters, `CardMaster.CardMasterId.Default` and `NextCardMaster`. Every deckbuilding screen is pinned to `Default`, while which one a battle runs on comes from `card_master_id` in the matching reply, read by `DoMatchingBase.SettingCardMasterId`.
-
-So while the switch is on, master 1 ships with its `clan` column zeroed and master 2 ships untouched. The editor's class filter is `(mask & 1 << card.Clan) != 0` and the mask always has neutral's bit 0 set, so every card lists under every deck.
-
-`card_master_id` is always 2, switch on or off. Master 2 is the untouched CSV in either payload, so a locked player sees no difference. Sending it only to unlocked players leaves a window: turning the switch off does not reload the master, so that client would battle on the flattened one until it logged in again.
-
-Side effects:
-
-- the class filter button in the deck editor empties the list. Only the neutral button sets bit 0, so a class button leaves `1 << MainClass`, which no card with `clan` 0 matches. 全て puts it back
-- the class tabs on the collection screen go empty for the same reason, and with no filter everything still shows
-- outside battle, card class icons and frames render as neutral
-- practice matches use master 1, because `PracticeDeckSelectConfirmDialog` resets the battle master to `Default`, so clan-dependent cards misbehave there
+Guilds are not supported. Create, join, invite, leave and chat return result code 2054 (`GUILD_MAINTENANCE`), and the client shows a maintenance dialog. The lists of invitations, requests and so on come back empty.
 
 ## How it works
 
-| Limit | Where the client keeps it | Reachable from the server |
+| Limit | How the client checks it | Can the server change it |
 | --- | --- | --- |
-| Resurgent ban | `IsResurgentCard` in the card master | yes |
-| 3 copies | a constant in `UnlimitedFormatBehavior`, but overridden per card by `unlimited_restricted_base_card_id_list` in `load/index` | yes, through the override |
-| Class restriction | `FilterController` builds it from the deck's class | not the mask, but zeroing `clan` gets through it |
-| 40-card deck | `UnlimitedFormatBehavior.DeckCardNumMax` | no |
+| no Resurgent cards | the `IsResurgentCard` column in the card master | yes |
+| 3 copies of a card | a constant in `UnlimitedFormatBehavior`, overridden per card by `unlimited_restricted_base_card_id_list` in `load/index` | yes, through the override |
+| class | a filter `FilterController` builds from the deck's class | yes, cards pass the filter when their `clan` column is set to 0 |
+| 40-card deck | the constant `UnlimitedFormatBehavior.DeckCardNumMax` | no |
 
-`unlimited_restricted_base_card_id_list` is the nerf route, for pushing a card's cap below 3. Nothing checks a lower bound, so it works upward too, and while the switch is on every base_card_id is sent at 40.
+`unlimited_restricted_base_card_id_list` sets the maximum number of copies per card. While the switch is on, every `base_card_id` is set to 40. The deck editor doesn't allow more copies than the player owns, so the owned count is set to 40 as well.
 
-The owned count moves to 40 at the same time, because the editor will not let you add more copies than you own and raising the cap alone would still stop at 3.
+### Cards of every class
+
+The client holds two card masters (`Default` and `NextCardMaster` in `CardMaster.CardMasterId`). Deck editing and the other deckbuilding screens use `Default`. The one used in battle comes from `card_master_id` in the matching response (`DoMatchingBase.SettingCardMasterId`).
+
+While the switch is on, master 1 (`Default`) is sent with every `clan` set to 0, and master 2 (`NextCardMaster`) is sent unchanged. The filter on the deckbuilding screens is `(mask & 1 << card.Clan) != 0`, and while no class is picked the mask has bit 0 (neutral) set, so every card is listed.
+
+`card_master_id` is 2 whether the switch is on or off. That way a player who switched it off but hasn't logged in again still battles on the unchanged master 2.
+
+### Limitations
+
+- Filtering by a class in the deck editor or the card list shows nothing. Clearing the filter brings the cards back
+- Outside battles, card class icons and frames are shown as neutral
+- CP battles use master 1 (`PracticeDeckSelectConfirmDialog`), so cards that look at a class don't work correctly there
 
 ## Deck codes
 
-A deck code can be minted from a plain id list, which builds a deck without going through the editor.
+With a deck code created from a list of card ids, you can make a deck without picking the cards in the editor. Enter the `deck_code` value from the response in the client's deck code field (needs the [hosts setting](server-design.md#network)). Codes older than 30 days are deleted when the server starts.
 
 ```bash
-curl -s -X POST http://localhost/openverse/deckcode -H 'Content-Type: application/json' -d '{"clan":1,"deck_format":2,"cardID":[100114010,100211010,100311010]}'
+curl -s -X POST http://localhost/openverse/deckcode -H 'Content-Type: application/json' -d '{"clan":1,"deck_format":1,"cardID":[100114010,100211010,100311010]}'
 ```
 
-`clan` is the deck's class and picks the leader (1=Forest, 2=Sword, 3=Rune, 4=Dragon, 5=Shadow, 6=Blood, 7=Haven, 8=Portal). `deck_format` 2 is Unlimited. Class 0 is not an option: `DataMgr.SetClassPrm` drops anything outside 1..8, so resolving the leader throws.
+| Key | Meaning |
+| --- | --- |
+| `clan` | the deck's class (1=Forestcraft, 2=Swordcraft, 3=Runecraft, 4=Dragoncraft, 5=Shadowcraft, 6=Bloodcraft, 7=Havencraft, 8=Portalcraft). The server doesn't check it, but the client can't handle anything outside 1 to 8 |
+| `deck_format` | the deck type (1=Rotation and Unlimited). The numbers differ from `deck_format` in [protocol.md](protocol.md). It isn't used when a code is read, and the format is that of the screen where the code is entered |
+| `cardID` | the list of card ids |
 
-The import side (`DeckCreateMenuUI`) only checks that each id exists in the master, never its class or how many times it appears.
+When it reads a code, the client checks that each card exists in the card master, but not whether the cards fit the deck's class or how many copies there are (`DeckCreateMenuUI`).

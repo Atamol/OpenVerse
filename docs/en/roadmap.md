@@ -2,73 +2,73 @@
 
 # OpenVerse roadmap and progress
 
-Current position: Phase 4 (room match). PvP runs end to end between two clients and the remaining desyncs are being closed out.
+Currently in Phase 4 (room match). Two clients can play each other, but some desyncs remain.
 
 ## Phase 0: Client analysis (done)
 
-![](https://progress-bar.xyz/100?width=500&title=Propgress:)
+![](https://progress-bar.xyz/100?width=500&title=Progress:)
 
-- [x] Assembly-CSharp decompile
-- [x] Server layout and domains
-- [x] Crypto and wire format analysis
-- [x] Auth and endpoint list
-- [x] Socket.IO framing
+- [x] Decompile Assembly-CSharp
+- [x] Identify the servers and domains
+- [x] Analyze the crypto and wire format
+- [x] Analyze auth and the endpoints
+- [x] Analyze the Socket.IO framing
 
-Details in [protocol.md](protocol.md).
+The specification is in [protocol.md](protocol.md).
 
 ## Phase 1: Wire foundation (done)
 
-![](https://progress-bar.xyz/100?width=500&title=Propgress:)
+![](https://progress-bar.xyz/100?width=500&title=Progress:)
 
-- [x] Solution skeleton
-- [x] Crypto and wire codec
+- [x] Create the project
+- [x] Implement the crypto and wire codec
 - [x] Redirect (hosts + self-signed HTTPS)
-- [x] Clear the title
+- [x] Get past the title screen
 
-## Phase 2: Master data and reaching a screen (done)
+## Phase 2: Card master and screens (done)
 
-![](https://progress-bar.xyz/100?width=500&title=Propgress:)
+![](https://progress-bar.xyz/100?width=500&title=Progress:)
 
 - [x] Home screen
-- [x] card_master delivery (all cards unlocked)
-- [x] Voices
-- [x] All sleeves and special illustrations
+- [x] Card master delivery (all cards unlocked)
+- [x] Voice playback
+- [x] Unlock all sleeves and special illustrations
 
 ## Phase 3: Deck editing (done)
 
-![](https://progress-bar.xyz/100?width=500&title=Propgress:)
+![](https://progress-bar.xyz/100?width=500&title=Progress:)
 
-- [x] All formats
+- [x] Support every format
 - [x] Starter decks
-- [x] Deck introduction
+- [x] Top tournament decks page
 - [x] Deck editing
-- [x] Self-hosted deck codes
+- [x] Create and read deck codes
 
-## Phase 3.5: Solitaire content (done)
+## Phase 3.5: Single-player content (done)
 
-![](https://progress-bar.xyz/100?width=500&title=Propgress:)
+![](https://progress-bar.xyz/100?width=500&title=Progress:)
 
 - [x] CP battle
 
 ## Phase 4: Room match (PvP)
 
-![](https://progress-bar.xyz/70?width=500&title=Propgress:)
+![](https://progress-bar.xyz/70?width=500&title=Progress:)
 
-- [x] Room sequence analysis
+- [x] Analyze the message flow for rooms
 - [x] Create and join a room
-- [x] Steer to the battle server
-- [x] Socket.IO framing
-- [x] Operation protocol analysis
-- [x] Relay battles between two clients
-- [x] Run the client's battle engine headless as an observer
-- [x] Engine adjudication (fill cost/condition blanks)
-- [ ] Close the remaining desyncs (`spin`, the mirrors' board drift)
+- [x] Connect to the battle server
+- [x] Implement the Socket.IO framing
+- [x] Analyze the battle messages
+- [x] Relay a battle between two clients
+- [x] Run the battle engine on the server
+- [x] Fill in values from the battle engine (costs, condition answers)
+- [ ] Fix the remaining desyncs ([limitations](desync.md#limitations))
 
 ## Phase 5: Distribution and ops
 
-![](https://progress-bar.xyz/40?width=500&title=Propgress:)
+![](https://progress-bar.xyz/40?width=500&title=Progress:)
 
-- [x] Launcher and setup (two exes for self-hosting)
-- [x] Release package build
-- [ ] Connection docs
-- [ ] Full run-through
+- [x] Launcher and setup
+- [x] Build the release package
+- [ ] Write the connection guide
+- [ ] Test everything from setup to a battle

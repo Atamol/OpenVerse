@@ -1,165 +1,226 @@
 ### ![ja](https://flagcdn.com/20x15/jp.png) [日本語版](../desync.md)
 
-# Desync
+# Battle sync
 
-## What the problem is
+How OpenVerse keeps the two clients' boards in step in PvP. The wire format is in [protocol.md](protocol.md) and the server layout in [server-design.md](server-design.md).
 
-In PvP the two clients each compute the match independently, and the server only hands one client's messages to the other without computing the match itself. So when the result the acting side computed and the result the receiving side recomputed disagree, every board state after that point belongs to a different match, which is the desync.
+## Overview
 
-- a card played and paid for never appears on the opponent's screen
-- a follower is destroyed on one screen and survives on the other
-- the attacking side sees the opponent's leader lose life while the opponent never sees the attack
-- life or PP totals do not match
+In PvP each client computes the match on its own, and the server hands one client's messages to the other. When the side that acted and the side that received get different results, the boards no longer match from that point on. This is called a desync.
 
-The game shows no error and a player only notices later, so watching for it is no use.
+The client shows no error on screen when this happens. A desync looks like this:
 
-Below, the relay is this server, the actor is the client whose message it is, and the receiver is the client being handed that message.
+- a played card never appears on the opponent's screen
+- a follower destroyed on one screen is still there on the other
+- life or PP differs between the two
+
+CP battles (practice against the AI) are computed by one client, so they are not covered here.
+
+### Terms
+
+| Term | Meaning |
+| --- | --- |
+| relay | the battle server, which passes messages to the other client |
+| actor | the client that sent the message |
+| receiver | the client that gets the message |
+| mirror | the client's battle engine running on the server without a screen |
+| card master | the base data of every card (`card_master`) |
+| index | the number that tells cards apart in a match. Cards created mid-match get numbers above the deck size |
 
 ## Cause
 
-The client has no model of the opponent's deck. There is a method that installs one, but only the replay loader calls it, so during a match the opponent's deck comes back as 40 copies of a dummy card (`SetOppoDeck`).
+A client doesn't hold the opponent's deck and treats the opponent's cards as dummy cards (`GetOpponentDeck`). The official server computed the match and wrote the id, cost, stats and so on of those cards into the messages.
 
-Which card the opponent holds, and its cost, stats, counters and tribe, are values the original server computed the match to produce, and a relay that does not compute a match cannot write them.
+The actor's message alone doesn't tell the receiver the following:
 
-So what is needed never reaches the wire:
+- cost changes made by the ability of a card in hand (`NetworkSkill_cost_change.IsSend` leaves them out. Abilities that run on a return to hand, on fusion or when a card is revealed are sent)
+- how an ability resolved (it is in the message's `orderList`, but the receiver doesn't read it)
+- whether an ability met its condition (the actor only sends the question)
 
-- cost reductions (for example `NetworkSkill_cost_change.IsSend`) return false for as long as the affected card is in hand
-- the actor's resolution record (`orderList`) is read nowhere in the client
-- some of the fields the receiver accepts have no writer under any spelling
+The receiver only adjusts cards it was given values for. With no cost given it uses the one in the card master, and it refuses a play that costs more than the PP left.
 
-The receiver only installs a modifier when the value is stated, so staying quiet about a cost bills the base one. It subtracts its own PP, so it eventually refuses a whole play for lack of PP, and checks like whether an attack is legal fail after that. The log keeps `IsPlayCard PPover` and `ConductError`.
+## Mirrors
 
-### Why practice never desyncs
+The relay runs the client's battle engine on the server, replays the same match, and reads the values the receiver is missing off that board.
 
-Practice is built on a different battle type from network play and cannot reach the receive path at all (`BattleType.Practice`). It does no networking either, so it produces no output the relay could be modelled on.
+### Layout
 
-Its operation record does hold both players' plays with the effective cost attached (`SingleBattleOperationRecorder`). That is ground truth for the cost the relay is guessing at, with no client modification and no second player.
+Each match has two mirrors, and each one stands for one client (`MirrorPair`). Its board has the same shape as that client's: the client's deck on its own side and dummy cards on the other.
 
-## Plan
+There are two mirrors for these reasons:
 
-The client's own battle engine runs headless on the server, playing the same match alongside it. No screen, just a copy of the client that holds a board. The rest of this doc calls one a mirror, which is what the code calls it too (`MirrorPair` / `ShadowMirror`).
+- each client has a random stream that only its own abilities advance (`_stableRandomOnlySelf`)
+- the check on a received message looks at the opponent's side of the board (`OperateReceiveChecker`)
+- `spin`, which lines up the [random stream position](#random-stream-position), is the difference between how many times each side drew
 
-What the relay needs to know is what things look like in a given client's hands, so there is one mirror per client, and what to tell the peer is read off that client's mirror.
+The dummy card is the same Goblin the client uses (`100011010`).
 
-Why one is not enough:
+### Input
 
-- a second random stream advances only on its owner's effects and draws without touching the shared counter (`_stableRandomOnlySelf`), one per client by construction
-- the receive check reads the opponent's board at a fixed side, so it only means anything on a correctly oriented mirror
-- `spin` below comes from what the actor and the receiver each consumed, so both sides have to be reproduced to compute it
+- the client's own actions are replayed as the same actions, from what it sent
+- the opponent's actions are received as the same messages the client was given
 
-### Why `SetDeckMirror` is off
+Mirrors run in network battle mode (`GameMgr.IsNetworkBattle`), because CP battle mode also draws random numbers that a client in a network battle doesn't.
 
-Setting it counts as the end of the mulligan, and `ShadowReconciler`'s path back into the deck then reads as draws that never happened. The two are simply exclusive: once the server deals, `ShadowReconciler` is unnecessary and this can go on.
+### Loading the client
 
-## Target
+A mirror loads `Assembly-CSharp` from the client on the host (the PC that runs the server). Each mirror has its own assembly load context (`EngineContext`).
 
-The official server is gone, so there is no record to check against, but the check itself ships inside the client. It tests a received message against the receiver's board: whether the acting card is there, whether the attack is legal, whether the played card is in hand (`OperateReceiveChecker`). That is Cygames' own definition of a desync, and failing it drops the message and leaves a `ConductError` in the log.
+Code that throws an exception when screen objects are missing is patched in memory on load (`ClientImage`). The file itself is not changed.
 
-Done is these five at zero.
+| Target | Patched behavior |
+| --- | --- |
+| tokens summoned to a full board | built without the card template, skipping the summon and vanish animations |
+| cards banished from the deck, revealed cards | skips the movement that shows the card |
+| recording fusion ingredients | skips clearing the battle log cache |
+| transforming by fusion | hides the outer frame only if there is one |
+| clearing the destroyed-card list | doesn't show the battle log's "no entries" text |
+| setting up ability icons | uses a call that works without the card's visuals |
+| playing and stopping voices, setting the cue name | does nothing without an audio source |
+| returning to hand a card that evolved with a Choose ability | doesn't rewrite the name label |
 
-- ConductErrors raised
-- board diff between the two mirrors, random cursor included
-- publish counts that cannot be resolved
-- (opcode, timing) pairs never exercised
-- unprocessed vfx queue
+If the patch can't be applied, for example because the client is another version, the original file is loaded as it is and the startup log says `client=stock (patch failed: ...)`.
 
-ConductErrors are measured by the client itself. It uploads its own log to the server with the reason attached, so the relay pulls those out and prints them with a running count.
+### Room limit
 
-## Implementation
+Mirrors are assigned when a match starts and reused for the next one when it ends (`MirrorPool`).
 
-### Which side is owner
+How many rooms can be open at once depends on the mirrors already built and the free memory. The battle server allows 250 MB per room and keeps 1 GB free for everything else. At the limit, the API server refuses to create a room with result code `1754`, and the client says that the room limit has been reached.
 
-Not the connection order. The client reopens its socket per match, so the second match onward is a reconnect race, and getting it wrong swaps both decks and both records. The sender of the room-create message is the owner and the enterer is the visitor, so either one settles both (`RoomCreate` / `RoomEntry`).
+- a room nobody is connected to stops counting after 60 seconds
+- with `OPENVERSE_ENGINE_PAIRS` set, the limit is the smaller of that number and the one worked out from memory
+- memory isn't given back until the server exits
+- if there isn't enough memory when a match starts, it is relayed without a mirror
 
-### Seating
+## Owner and visitor
 
-A copied install brings its cached viewer_id along, so both clients announce the same value. The receive side drops any addressed value not addressed to itself, and `spin` has that shape, so an identical id means it is always dropped. Seating therefore comes from the source IP: the API records where a request came from and Battle matches it against the socket's origin, which is the one value the client cannot pick. Two people behind one NAT share an IP too, and that falls back to a viewer_id pin and then to connection order. When both sockets announce the same id, the visitor's is shifted by one on the way out.
+A client reconnects for every match, so the order of connection alone doesn't tell the owner from the visitor. It is decided in this order:
 
-### The mode flag
+1. when the source IP addresses the API server recorded for the two differ, by the IP address of the connection
+2. when that doesn't settle it, for example behind the same NAT, by the `viewer_id` recorded when the room was created (`RoomCreate`) and entered (`RoomEntry`)
+3. otherwise by the order of connection
 
-Without being told this is a network battle the engine takes the solo branch and draws local randoms neither client drew (`GameMgr.IsNetworkBattle` among others).
+Both clients can have the same `viewer_id`, for example when a client was copied along with its saved data. In that case both are told the visitor's `viewer_id` plus 1.
 
-### The two mirrors
+## Values the relay fills in
 
-Each puts its own client's 40 cards on its own side and 40 dummies opposite (`MirrorPair`), the same shape the client actually holds. One message arrives at one as its own action and at the other as the opponent's, so getting them the wrong way round looks like it works and runs inverted.
+The relay adds values to `knownList` in the message it passes on. `knownList` is where the receiver gets information about the opponent's cards. Keys that look different when sent and when received are converted to the received form (`targetList` becomes `oppoTargetList`, and `selectCard` in `keyAction` becomes an array).
 
-The dummy's card id has to be the Goblin the client itself uses (`100011010`). A real card in that slot runs its Last Word on the mirror alone, and collides with the same value used as the "cannot state this" marker.
+Values are read off the actor's mirror. Where the mirror has none, or once its board no longer matches the client's, the relay uses the value it worked out from the card moves (`move`) and changes (`alter`) in the messages (`RelaySource`, `HiddenCards`).
 
-### Context isolation
+### Which cards are sent
 
-Each mirror gets its own assembly load context (`EngineContext`). Sharing one still produces plausible boards on both sides, so board output cannot detect it and only type identity can.
+The card id and state are sent for:
 
-### One pair per room
+- the played card
+- cards put onto the board, sent to the cemetery or banished
+- cards used as fusion ingredients (`ingredients` in `fusion`)
+- cards in hand picked as the target of an ability
+- cards the actor turned face up (`openMyCards`, `is_open` in `move`)
 
-Mirrors are held per room and rented from a pool (`MirrorPool`). One pair per process means two concurrent rooms answer each other's questions. A room past the cap (`OPENVERSE_ENGINE_PAIRS`, default 2) is relayed without a mirror, which is safer than sharing a board.
+The numbers in `is_open` are not indices. They are positions in the `idx` of the same `move`, counted from 0. Drawn cards are not sent unless they were turned face up.
 
-### Carry-over between matches
+Entries for cards moved by an ability and cards turned face up also say where the card was before it moved (`from`). Without it the receiver takes the location of its own card with the same index.
 
-A room holds several matches, so mirror state is cleared per match and released on every exit path. Miss either and the second match onward answers from the previous match's board.
+### Cost
 
-### Reading values off the mirror
+The played card is sent with its cost after every addition, set and halving. The cost of any other card is only sent when the mirror and the value worked out from the messages agree.
 
-Card id, cost, attack, life, spellboost count, chant, tribe and class come off the mirror's own card objects (`ShadowMatch.Project`). Questions about a hidden zone go to whichever side owns that zone. Cost is the value after the add, set and halve modifiers, which the receiver has no way to compute.
+The fixed-use cost, such as the one paid for an Accelerate, is not sent, because the receiver only accepts an Accelerate when that cost is lower than the card's own.
 
-It is used only where the relay could not produce the value. It is accepted when the card at that index has a matching id and the value is between zero and the base cost. Outside that the boards disagree, so it is discarded. The only cards left unpriced are those with a discount whose step will not parse, and a card merely carrying a spellboost count is not one of them.
+Without a mirror the relay applies the cost changes in the messages per index. A change that targets a group (`g1` and so on) instead of indices doesn't say which cards it applied to, so the cost isn't sent for any card it may have affected.
 
-The fixed-use and accelerate prices are readable but not sent. The receiver decides accelerate by comparing the two, so pinning them rejects every accelerate.
+### Changes picked up in hand or deck
 
-### Which card to state
+The receiver rebuilds a played card from the card master, so changes it picked up in hand or deck are sent too.
 
-A card id is stated when its destination is the field, the cemetery or banish. All three are visible to both players, so nothing leaks. Arrival in hand stays out because that would leak draws.
+| Key | Meaning |
+| --- | --- |
+| `spellboost` | Spellboost count |
+| `skyboundArt`, `unionburst` | how much to lower the Skybound Art and Union Burst counts: 1 for each follower that evolved on its owner's turn while the card was in hand. `unionburst` also adds the value of `unionburst` in `alter` |
+| `attachTarget` | abilities given to the card: the numbers abilities get in the order they run in a match (`PublishedActiveSkillCount`), or `card id\|ability number\|evolved ability (0 or 1)`, separated by commas |
+| `tribe`, `clan` | trait and class after the change |
+| `addAtk`, `addLife`, `setAtk`, `setLife` | stats added or set |
 
-Destination alone is not enough. Fusion ingredients go to their own zone and do not even emit a move record, so a destination test never reaches them. Ingredients left as dummies carry no tribe, so they fail a fusion condition that requires a Commander, and a card like Chevalier Magna (`119241030`) reads as unfused. The receive check has no fusion branch, so the boards disagree with nothing erroring.
+A card drawn from the deck keeps its changes. A card that came back to hand from the board or the cemetery doesn't, and neither does one that transformed in hand.
 
-Alongside the destination test, every index the message makes the receiver resolve is stated as well, which covers any branch reading a hidden card's attributes.
+`uList` is where the actor lists cards moved by an ability. The receiver rebuilds cards from `uList` entries as well, so for cards put onto the board, sent to the cemetery or banished, the card id and state go into `uList` too.
 
-Only what the card data model holds can be sent, and fusion state is not in it. A card that entered the cemetery unnamed is not in the index-to-card-id table, so reviving it later cannot state a card id either.
+### Condition answers
 
-### A token's card id
+The actor sends an ability's condition as a question (`skillConditionCheck`). The receiver doesn't judge it on its own, and an ability with no answer doesn't trigger. The relay answers as follows:
 
-A card created mid-match has an index past the deck and its card id exists nowhere else. Dropping it leaves the receiving side unable to place the card, and every later message naming that index dies with it. What tells the peer about a card cannot be handled headless and throws, so it travels to the mirror under a key the client never reads, and any index the board does not hold is built through the engine's own token path, which needs no view.
+| Question | Answer |
+| --- | --- |
+| whether to trigger (`count_check`, `count_compare`, `add_deck_count_check`, `check_highlander`, `moved_to_hand_count`) | yes. The actor only sends the question for an ability that met its condition |
+| a number (`count`, `callCount`, `param`) | the value when the same ability ran on the mirror |
 
-### `spin`
+The number of cards an ability moved also comes from `skillTarget` on `move`, so that one works without a mirror.
 
-A field the wire already has, for closing a gap between the two random cursors.
+### Accelerate and Crystallize
 
-Both sides keep random effects in agreement by drawing from the same random stream at the same position. The receiver recomputes the actor's action against 40 dummies rather than the real deck, so it draws fewer times and its cursor stops short. Every random effect after that resolves differently on the two sides.
+The receiver checks an Accelerate or Crystallize play by the id of the card it turns into. So the played card's id is replaced with the first `card_id=` value in that card's abilities, plus 1 for a premium card.
 
-`spin` is the size of that gap. The receiver burns exactly that many draws to catch up. It is forward-only, so a negative gap is not sent.
+`uList` goes after `knownList`, because the receiver takes the first entry of the list it reads first as the transformed card.
 
-It is computed but not sent by default (`OPENVERSE_SPIN=1` to send it). The value comes from the difference between the mirrors and those are adrift themselves. Measured runs ask for wildly oversized gaps, and burning that many wrecks the hand it was meant to line up.
+### Created cards and copies
 
-### Board comparison
+The id of a card created mid-match is only in the message that created it. The relay keeps a table of indices and card ids and uses it for later messages.
 
-For each pair of an actor's turn end and the receiver's answer (a boundary below), the three board hashes each client sends are compared (`ConsistencyWatch`). A mismatch only logs which of the three broke.
+A copy added to the deck or hand arrives with the original card's index (`baseIdx`) instead of a card id. When an ability copies two cards at once, both carry the first one's index, so the id on the actor's mirror takes priority.
 
-Cemetery counts look like an independent signal but the two turn ends fall in different turns, so they cannot be compared as they stand. The first hash folds the cemetery in, so the drift shows up there.
+### Random stream position
 
-### Ending a match on desync
+Both sides use the same random stream, but the receiver computes with dummy cards in place of the opponent's, so it may draw fewer times than the actor. `spin` gives that difference, and the receiver moves its stream forward by that many draws.
 
-`endType=2` on the finish message takes the client's own no-contest path and returns 900/901, which the relay reads as a mutual no-contest. `OPENVERSE_DESYNC` switches between `warn` (default) and `stop`. Even on `stop`, one boundary can just be late, so a match ends only after two consecutive ones break.
+The relay computes `spin` but doesn't send it by default, because a wrong count would shift every later draw. `OPENVERSE_SPIN=1` sends it.
 
-### The pre-send refusal check
+## Checks
 
-Right after a message is run against the receiver's board, whether that client would drop it is read and logged. The send is not held back. The actor has already committed locally, so not sending leaves the board on one side only, which is worse than being dropped.
+Results go to the server logs. When started from the launcher, the logs are in `openverse_log/`.
 
-### Driving by intent
+### Comparing the boards
 
-The mirror is driven through the same entry the client uses for its own actions rather than the receive path (`ShadowMatch.PlayByIntent`). It is the entry the AI uses and has no battle-type branch, so it passes more readily than the receive path. Enabled with `OPENVERSE_ENGINE_INTENT`, off by default.
+The actor's `TurnEnd`, and the `Judge` the receiver answers it with, each carry values the sender computed from its own board for both players (`battleCode`). The relay compares them in three parts (`ConsistencyWatch`):
 
-## Bugs
+- the totals (life, cards in the cemetery and deck, EP, maximum PP)
+- the hand
+- the cards in play
 
-- the mirrors' boards drift from the match. That is why `spin` produces wildly wrong values, and the mirrors' PP cannot be trusted either
-- driving by intent loses cost fidelity. It is off by default to avoid that
-- a guarded constructor skips its whole body on a null asset, so a state mutation inside one is skipped on the mirror as well. Chasing the exception does not surface it
+With `OPENVERSE_DESYNC=stop`, a match that differs twice in a row is ended as no contest (both get an `End` with `endType` 2).
 
-## Not implemented
+### Checking received messages
 
-- abilities that spend the spellboost count on something other than cost
-- the design of the values the server used to decide (`spin`, what to tell the peer about a card, the answers to conditions). The client only reads them, so the shapes are known but nothing records what belongs inside
+A client checks a received `PlayActions` against its own board (`OperateReceiveChecker`): whether the acting card is there, whether the attack is legal, whether the played card is in hand and so on. It drops a message that doesn't fit and records a `ConductError`. The client uploads this record to the API server, so the reason is in the API server's log.
 
-## Structural limits
+The relay also runs the messages it passed on through the receiver's mirror and logs the ones that would be refused. The send is not taken back, because the actor's board is already settled by then.
 
-The engine is a rebuild of the client and the difference from the original cannot be taken to zero. The build is pinned and its hash published so two hosts cannot drift apart unnoticed.
+### Tests
 
-The shipped capture breaks partway through, and the plays `ShadowCostFidelityTests` checks sit on the board after that break. It is useful for spotting trouble but is not ground truth.
+- `tools/OpenVerse.SelfPlay`: connects two headless clients to the relay, has them play a match, and compares the boards at every turn end
+- `OfficialReplayTests`: rebuilds messages from the match records clients saved before the shutdown (`NewReplay`) and compares what the relay sends with the record. The records are not in the repository, so it only runs when `OPENVERSE_REPLAYS` points at a folder
+
+## Settings
+
+These are the battle server's environment variables that change how a match runs.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENVERSE_ENGINE_ROLE` | `Observe` | how the mirrors are used. When started from the launcher, the value in `engine.txt` (`AnswerBlanks`) is used ([server-design.md](server-design.md#battle-engine)) |
+| `OPENVERSE_ENGINE_PAIRS` | none | maximum number of rooms |
+| `OPENVERSE_ENGINE_PATCH` | `1` | `0` loads `Assembly-CSharp` without patching it, and puts the values worked out from the messages ahead of the mirror's |
+| `OPENVERSE_ENGINE_TWIN` | `1` | `0` handles the client's own actions as received messages too |
+| `OPENVERSE_ENGINE_INTENT` | `0` | `1` replays actions through the code the client's AI uses to play a card (only with `OPENVERSE_ENGINE_TWIN=0`) |
+| `OPENVERSE_RELAY_SOURCE` | none | `hand` puts the values worked out from the messages ahead of the mirror's |
+| `OPENVERSE_SPIN` | `0` | `1` sends `spin` (only with `AnswerBlanks`) |
+| `OPENVERSE_DESYNC` | `warn` | `warn` only logs a difference, `stop` ends a match that differs twice in a row |
+| `OPENVERSE_PEER_TIMEOUT` | `0` | `1` treats an opponent that has been silent for 45 seconds as disconnected and ends the match |
+
+Boards under `OPENVERSE_ENGINE_TWIN=0` can drift from the match, so it isn't meant for normal play.
+
+## Limitations
+
+- In a match without a mirror, changes a card made to itself in hand, cost changes on a group, and the ids of two cards copied at once are not sent correctly. Some number questions also go unanswered, and those abilities don't trigger on the receiving side
+- The receiver's client gets some things the official server hid: cards picked face down for a Choose ability, discarded cards, cards banished or sent to the cemetery from hand, cards in hand picked as targets, cards destroyed because the hand was full, and the seed used to reshuffle the deck
+- Mirrors run on a stand-in for Unity (`OpenVerse.UnityShim`), so anything that depends on visuals may turn out differently from the client
+- Each host uses its own client files, and version differences are not checked
