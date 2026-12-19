@@ -7,8 +7,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// End to end for the guild switch: press the button, then check that the two blobs the client reads at login came back
-// different. Both are read once per launch, which is why the state has to live on the server and not in the session
+// The client reads both blobs only at login, so the state cannot live in the session
 [Collection("Sqlite")]
 public class UnlockApiTests : IClassFixture<UnlockApiTests.Fixture>
 {
@@ -53,7 +52,7 @@ public class UnlockApiTests : IClassFixture<UnlockApiTests.Fixture>
     Task<JsonElement> LoadIndex(string? asUdid = null) => Call("/shadowverse/load/index", new { }, asUdid);
     Task<JsonElement> MyPage() => Call("/shadowverse/mypage/index", new { });
 
-    // reaching the guild screen always goes through home first, and only that counts as a press
+    // Only a guild screen opened from home counts as a press
     async Task<JsonElement> PressGuild()
     {
         await MyPage();
@@ -82,12 +81,11 @@ public class UnlockApiTests : IClassFixture<UnlockApiTests.Fixture>
         Assert.True(restricted.Count > 1000, $"only {restricted.Count} base cards were raised");
         Assert.All(restricted, p => Assert.Equal(UnlimitedUnlock.MaxCopies, p.Value.GetInt32()));
 
-        // the deck editor also stops at what you own, so the grant has to move with the cap
+        // The deck editor also stops at the owned count
         Assert.Equal(UnlimitedUnlock.MaxCopies, CopiesOf(load, 100114010L));
     }
 
-    // CardMasterLocalFileUtility keeps the copy on disk while the hash matches, so the same hash means the client
-    // never re-reads the master and the resurgent flag stays set
+    // CardMasterLocalFileUtility keeps the copy on disk while the hash matches
     [Fact]
     public async Task TheCardMasterHashMovesWithTheSwitch()
     {
@@ -121,8 +119,7 @@ public class UnlockApiTests : IClassFixture<UnlockApiTests.Fixture>
         return int.Parse(line[s..e]);
     }
 
-    // master 1 is the one every deck screen reads and master 2 is where the matching reply points the battle, so the
-    // flattened clan has to be in the first only. Both the same would take clan=dragon down with it
+    // Deck screens read master 1 and battles read master 2, where a flattened clan would break every clan condition
     [Fact]
     public async Task OnlyTheEditorsMasterLosesTheClan()
     {
@@ -143,8 +140,7 @@ public class UnlockApiTests : IClassFixture<UnlockApiTests.Fixture>
         Assert.NotEqual(0, ClanOf(both["2"], dragonCard));
     }
 
-    // Master 2 is the untouched CSV in both payloads, so every battle goes there whatever the switch says. Gating it
-    // on the switch would leave a hole: turning it off does not reload the master the client is still running
+    // With the switch off too, since the client may still run the master it loaded while it was on
     [Fact]
     public async Task EveryBattleIsPointedAtTheUntouchedMaster()
     {
@@ -177,8 +173,7 @@ public class UnlockApiTests : IClassFixture<UnlockApiTests.Fixture>
         Assert.Equal(3, CopiesOf(after, 100114010L));
     }
 
-    // the way a mixed-class deck gets in: the editor only offers the deck's own class, but DeckCreateMenuUI accepts
-    // any id that exists in the master, so a code can carry cards no editor would have let you pick
+    // DeckCreateMenuUI takes any id in the master, so a code can carry cards the editor would not offer
     [Fact]
     public async Task ADeckCodeCanBeMintedFromCardIdsOfAnyClass()
     {
@@ -192,8 +187,7 @@ public class UnlockApiTests : IClassFixture<UnlockApiTests.Fixture>
         Assert.False(string.IsNullOrWhiteSpace(code));
     }
 
-    // the flip cannot reach a running client, so mypage has to offer the one door back through login: MyPageTask puts
-    // a BackToTitle button on this prompt, and BackToTitle is SoftwareReset.exec
+    // Only a login brings the flip in, and MyPageTask's BackToTitle button on this prompt leads to one
     [Fact]
     public async Task AfterAFlipMypageAsksTheClientToGoBackToTheTitle()
     {
@@ -205,13 +199,11 @@ public class UnlockApiTests : IClassFixture<UnlockApiTests.Fixture>
         var nagged = await Call("/shadowverse/mypage/index", new { });
         Assert.True(nagged.GetProperty("can_give_daily_login_bonus").GetBoolean());
 
-        // going back through login settles it, so the prompt stops
         await LoadIndex();
         var settled = await Call("/shadowverse/mypage/index", new { });
         Assert.False(settled.TryGetProperty("can_give_daily_login_bonus", out var after) && after.GetBoolean());
     }
 
-    // one box hosts everyone, so a switch that leaked would change the other player's collection mid-session
     [Fact]
     public async Task TheOtherPlayerIsUntouched()
     {

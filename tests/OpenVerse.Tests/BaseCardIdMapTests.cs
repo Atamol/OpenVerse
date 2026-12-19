@@ -4,7 +4,6 @@ namespace OpenVerse.Tests;
 
 public class BaseCardIdMapTests
 {
-    // the real master isn't shipped (each host extracts it), so skip rather than fail when it's absent
     static string? DataDir() => Fixtures.DataDir();
 
     [Fact]

@@ -34,7 +34,6 @@ public class DeckCodeTests : IDisposable
     public void CanHandleMatchesOnlyPortalDeckEndpoints(string path, bool expected)
         => Assert.Equal(expected, DeckCodeHandler.CanHandle(path));
 
-    // generate (TwoPickUI / DeckDetail) then resolve (DeckCreateMenuUI) is the whole loop
     [Fact]
     public void GenerateThenResolveRoundTrips()
     {
@@ -47,10 +46,10 @@ public class DeckCodeTests : IDisposable
         Assert.Equal(1, res.ResultCode);
         var deck = JsonDocument.Parse(res.Data).RootElement.GetProperty("deck");
         Assert.Equal(4, deck.GetProperty("clan").GetInt32());
-        Assert.Equal(10, deck.GetProperty("sub_clan").GetInt32()); // no sub-class -> client sentinel
+        Assert.Equal(10, deck.GetProperty("sub_clan").GetInt32()); // the client's value for no subclass
         Assert.Equal([100411110, 100411110, 100421310],
             deck.GetProperty("cardID").EnumerateArray().Select(e => e.GetInt32()));
-        Assert.False(deck.TryGetProperty("rotation_id", out _)); // omitted when null
+        Assert.False(deck.TryGetProperty("rotation_id", out _));
     }
 
     [Fact]
@@ -68,7 +67,7 @@ public class DeckCodeTests : IDisposable
     public void UnknownCodeReportsInvalid()
     {
         var res = _handler.Handle("""{"deck_code":"ZZZZZZ"}""");
-        Assert.NotEqual(1, res.ResultCode); // non-1 makes the client show 存在しないコード
+        Assert.NotEqual(1, res.ResultCode); // anything but 1 makes the client show 存在しないコード
     }
 
     [Fact]

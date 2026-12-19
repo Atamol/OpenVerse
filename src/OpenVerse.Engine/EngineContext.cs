@@ -3,8 +3,8 @@ using System.Runtime.Loader;
 
 namespace OpenVerse.Engine;
 
-// One load context per engine instance. The engine keeps the live battle in statics (BattleManagerBase.main,
-// GameMgr._instance), so two instances in one context silently share a board
+// The engine keeps the live battle in statics (BattleManagerBase.main, GameMgr._instance), so two instances in one
+// context silently share a board
 public sealed class EngineContext : AssemblyLoadContext
 {
     static bool Shared(string n) =>
@@ -19,7 +19,12 @@ public sealed class EngineContext : AssemblyLoadContext
              or "CriMw.CriWare.Runtime" or "com.rlabrecque.steamworks.net" or "spine-unity" or "zxing.unity"
              or "Facebook.Unity" or "Facebook.Unity.Settings" or "P31RestKit" or "RedShellSDK" or "Ookii.Dialogs";
 
-    public EngineContext(string name) : base(name, isCollectible: true) { }
+    readonly Func<string, byte[]?> _image;
+
+    public EngineContext(string name, Func<string, byte[]?>? image = null) : base(name, isCollectible: true) =>
+        _image = image ?? ClientImage.ForRelay;
+
+    public static string FileOf(string name) => Path.Combine(AppContext.BaseDirectory, name + ".dll");
 
     protected override Assembly? Load(AssemblyName an)
     {
@@ -27,10 +32,11 @@ public sealed class EngineContext : AssemblyLoadContext
         if (Shared(n)) return null;
         if (Engine(n))
         {
-            var path = Path.Combine(AppContext.BaseDirectory, n + ".dll");
+            if (_image(n) is { } bytes) return LoadFromStream(new MemoryStream(bytes));
+            var path = FileOf(n);
             if (File.Exists(path)) return LoadFromAssemblyPath(path);
         }
-        // NOT FileNotFoundException: the binder swallows that one and falls through to AppDomain.AssemblyResolve
+        // not FileNotFoundException, which the binder swallows before it falls through to AppDomain.AssemblyResolve
         throw new InvalidOperationException(
             $"{Name}: refusing to bind '{n}'. it is not in the engine closure, and binding it outside this context " +
             "would share it with every other engine instance");

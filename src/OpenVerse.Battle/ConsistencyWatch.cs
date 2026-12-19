@@ -2,12 +2,11 @@ using System.Text.Json.Nodes;
 
 namespace OpenVerse.Battle;
 
-// SetupConsistency folds each side's board into three numbers, shipped on TurnEnd and Judge.
-// A TurnEnd and the answering Judge must mirror: what the actor says about itself, the peer says about its opponent
+// A TurnEnd and the Judge answering it must mirror: what the actor says about itself, the peer says about its opponent
 public enum CodePart { Totals, Hand, InPlay }
 
-// key1-3 are the sender's own board, key4-6 its view of the opponent. Totals is a weighted sum over life, cemetery,
-// deck, EP and PP, so a life gap of 5 can hide a PP gap of 1
+// key1-3 are the sender's own board, key4-6 its view of the opponent. Totals is a weighted sum, so a life gap of 5 can
+// hide a PP gap of 1
 public sealed record BoardCode(string Self0, string Self1, string Self2, string Oppo0, string Oppo1, string Oppo2)
 {
     public static BoardCode? From(JsonNode? body)
@@ -105,7 +104,7 @@ public sealed class ConsistencyWatch
                 _streak.Remove(battleId);
                 return null;
             }
-            // everything after the first break is downstream of it, so only the first carries the window
+            // Everything after the first break follows from it, so only the first carries the window
             var first = _reportedFirst.Add(battleId);
             var streak = _streak.GetValueOrDefault(battleId) + 1;
             _streak[battleId] = streak;

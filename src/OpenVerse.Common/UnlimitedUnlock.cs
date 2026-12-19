@@ -2,8 +2,7 @@ using System.Text;
 
 namespace OpenVerse.Common;
 
-// What the guild toggle changes about the data the client is served. Unlimited only: the deck size and the built-in
-// copy cap are constants in the client, and the only per-card overrides it reads are the two touched here
+// The deck size and the usual copy cap are constants in the client, and these are the only per-card overrides it reads
 public static class UnlimitedUnlock
 {
     public const int MaxCopies = 40;
@@ -12,8 +11,7 @@ public static class UnlimitedUnlock
     static readonly int BaseCardIdCol = Array.IndexOf(CardMasterCodec.Columns, "base_card_id");
     static readonly int ClanCol = Array.IndexOf(CardMasterCodec.Columns, "clan");
 
-    // IsAvailableFormat(Unlimited) rejects a resurgent card and GetSameKindNumMaxInFormat hands it 0, both read
-    // straight off this column, so clearing it is the entire unlock
+    // IsAvailableFormat and GetSameKindNumMaxInFormat both read this column, so clearing it is the whole unlock
     public static string ClearResurgent(string csv) => ZeroColumn(csv, ResurgentCol);
 
     static string ZeroColumn(string csv, int column)
@@ -32,13 +30,11 @@ public static class UnlimitedUnlock
         return sb.ToString();
     }
 
-    // The editor's mask is fixed to neutral plus the deck's own class, and neutral is clan 0, so a master where
-    // every card reads 0 puts every class in front of every deck. Only safe because the battle runs on the other
-    // master: the editor is hardwired to Default and card_master_id points the battle at the untouched one
+    // The editor offers neutral plus the deck's own class, so clan 0 everywhere offers every card. Only for the
+    // editor's master, since card_master_id points the battle at the untouched one
     public static string ClearClan(string csv) => ZeroColumn(csv, ClanCol);
 
-    // CardParameter reads this per card and lets it overwrite the built-in 3. It exists for nerfs, but nothing in the
-    // client keeps the count below that 3, so the same door opens upward
+    // The list is meant for nerfs, but the client never checks that the count is below the usual 3
     public static string RestrictedListJson(string csv, int copies = MaxCopies)
     {
         if (BaseCardIdCol < 0) return "{}";
@@ -59,8 +55,7 @@ public static class UnlimitedUnlock
         return sb.Append('}').ToString();
     }
 
-    // The voice columns are quoted and hold commas, so a plain Split lands on the wrong field. Returns the raw span of
-    // one field so a caller can splice it without having to requote everything around it
+    // The voice columns are quoted and hold commas, so a plain Split lands on the wrong field
     public static (int Start, int End) FieldRange(string line, int index)
     {
         var field = 0;

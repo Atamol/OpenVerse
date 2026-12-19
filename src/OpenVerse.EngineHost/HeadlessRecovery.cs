@@ -4,8 +4,7 @@ using UnityEngine;
 using Wizard.Battle.Recovery;
 using Wizard.Battle.View.Vfx;
 
-// same as NullRecoveryManager except BackGroundId picks an id no case in CreateManager's switch matches, so the battle
-// constructs without a 3D field at all
+// NullRecoveryManager with a BackGroundId that CreateManager has no case for, so no 3D field is built
 public class HeadlessRecoveryManager : IRecoveryManager
 {
     public DataMgr.BattleType BattleType => DataMgr.BattleType.None;

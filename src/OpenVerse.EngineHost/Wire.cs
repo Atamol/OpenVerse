@@ -3,9 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using Wizard.RoomMatch;
 
-// builds the client's own PlayActions dictionary. Keys are the NetworkParameter enum names verbatim:
-// ConvertReceiveDataToMakeData filters on Enum.IsDefined(typeof(NetworkParameter), key) and NetworkParameterNames is
-// nothing but enum -> Enum.GetName, so there is no separate short wire alphabet
+// Keys are the NetworkParameter enum names verbatim, since ConvertReceiveDataToMakeData filters on Enum.IsDefined
 public static class Wire
 {
     const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -15,9 +13,8 @@ public static class Wire
 
     public static WatchDataHandler Handler;
 
-    // targetList is parsed with isWatch:true, so per-target side comes from vid through WatchDataHandler.isOwner, not
-    // from an isSelf field. isOwner compares against GameMgr's own viewer id and touches no instance state, so an
-    // uninitialized handler is enough, and without one the vid branch NREs and the whole message is dropped
+    // With isWatch:true a target's side comes from vid through WatchDataHandler.isOwner and not from isSelf, and
+    // without a handler the message is dropped. isOwner reads no instance state, so a blank one will do
     public static void Init()
     {
         var gm = GameMgr.GetIns();
@@ -38,8 +35,7 @@ public static class Wire
         if (Handler.isOwner(OppoVid.ToString()) != false) throw new Exception("isOwner(oppo) should be false");
     }
 
-    // TargetData.IsSelf is absolute, not relative to the actor: both GetOpposingCardObjTarget and
-    // LookForActionDataToTargetCard read true as "this card lives on BattleEnemy"
+    // TargetData.IsSelf is absolute: true is a card of BattleEnemy, whoever acts
     public static Dictionary<string, object> Target(int idx, bool onEnemySide)
         => new Dictionary<string, object>
         {
@@ -58,9 +54,7 @@ public static class Wire
             { "playIdx", playIdx },
             { "isSelf", isSelf ? 1 : 0 },
         };
-        // knownList is what NetworkBattleData.GetPlayCard resolves against, so the stock OperateReceiveChecker needs
-        // it. not free: BeforeSettingReceiveData runs every entry through ReplaceReceivedCard against BattleEnemy,
-        // which swaps the live instance for a freshly built one. Off by default
+        // The stock checker needs knownList, but ReplaceReceivedCard then swaps out BattleEnemy's live card
         if (withKnownList)
             d["knownList"] = new List<object> { new Dictionary<string, object> { { "idx", playIdx }, { "cardId", cardId } } };
         if (targets != null && targets.Count > 0)
@@ -77,9 +71,8 @@ public static class Wire
         { "time", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
     };
 
-    // NetworkWatchBattleReceiver.ParseSelectSkillData reads "value" positionally: [0] operation, [1]
-    // isEvolveTargetSelect, [2] isBurialRite, [3] payload. The payload for Start* is a bare index. For Select/Complete
-    // it is one flag char plus a zero-padded 3-digit index (EmitHandUtility.ConvertToThreeDigitCardIndex)
+    // ParseSelectSkillData reads "value" by position: operation, isEvolveTargetSelect, isBurialRite, payload. The
+    // payload is a bare index for Start, and a flag char plus a zero-padded three-digit index for Select and Complete
     public static Dictionary<string, object> SelectSkill(
         NetworkBattleSender.SELECT_SKILL_OPERATION op, bool isEvolveSelect, bool isBurialRite,
         string payload, bool actorIsPlayer, bool withEmptyUList = false)
@@ -89,9 +82,7 @@ public static class Wire
             { "time", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
             { "vid", actorIsPlayer ? SelfVid : OppoVid },
         };
-        // ParseSelectSkillData hands _lastUnapprovedList straight to receiveData.unapprovedList on Select/Complete,
-        // and BeforeSettingReceiveData then LINQs over it. without a preceding uList that field is null and the whole
-        // message dies inside ConductReceiveData
+        // BeforeSettingReceiveData reads the last uList on Select and Complete without a null check
         if (withEmptyUList) d["uList"] = new List<object>();
         d["value"] = new List<object> { (int)op, isEvolveSelect, isBurialRite, payload };
         return d;

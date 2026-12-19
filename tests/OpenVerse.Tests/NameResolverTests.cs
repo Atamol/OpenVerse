@@ -36,7 +36,6 @@ public class NameResolverTests
         Assert.Null(NameResolver.FromFile(Path.Combine(Path.GetTempPath(), "ov-no-such-dir")));
     }
 
-    // only meaningful where Steam is installed. The resolver must never throw regardless
     [Fact]
     public void SteamPersonaDoesNotThrow()
     {
@@ -47,16 +46,16 @@ public class NameResolverTests
     const string TwoAccounts = """
         "users"
         {
-        	"76561198438858202"
+        	"76561190000000001"
         	{
-        		"AccountName"		"atamol"
-        		"PersonaName"		"Atamol"
+        		"AccountName"		"first"
+        		"PersonaName"		"First"
         		"MostRecent"		"0"
         	}
-        	"76561198249749324"
+        	"76561190000000002"
         	{
-        		"AccountName"		"fukumitsu1"
-        		"PersonaName"		"MaxSignal"
+        		"AccountName"		"second"
+        		"PersonaName"		"Second"
         		"MostRecent"		"1"
         	}
         }
@@ -65,13 +64,13 @@ public class NameResolverTests
     [Fact]
     public void PicksTheMostRecentAccountNotTheFirst()
     {
-        Assert.Equal("MaxSignal", NameResolver.PersonaFromVdf(TwoAccounts));
+        Assert.Equal("Second", NameResolver.PersonaFromVdf(TwoAccounts));
     }
 
     [Fact]
     public void FallsBackToTheOnlyPersonaWhenNoneIsFlagged()
     {
         var vdf = TwoAccounts.Replace("\"MostRecent\"\t\t\"1\"", "\"MostRecent\"\t\t\"0\"");
-        Assert.Equal("Atamol", NameResolver.PersonaFromVdf(vdf));
+        Assert.Equal("First", NameResolver.PersonaFromVdf(vdf));
     }
 }

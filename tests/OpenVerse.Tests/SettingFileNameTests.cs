@@ -2,8 +2,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// Name.txt said nothing about what it named, so it became username.txt. anyone who already filled in the old one is
-// still using it, and a rename that silently stops reading their file is worse than the ambiguity it fixed
+// name.txt is the older name of username.txt, and some players still have one
 public class SettingFileNameTests
 {
     static string Sandbox()
@@ -17,21 +16,20 @@ public class SettingFileNameTests
     public void TheNewNameIsRead()
     {
         var d = Sandbox();
-        File.WriteAllText(Path.Combine(d, "username.txt"), "Atamol");
+        File.WriteAllText(Path.Combine(d, "username.txt"), "Player");
 
-        Assert.Equal("Atamol", NameResolver.FromFile(d));
+        Assert.Equal("Player", NameResolver.FromFile(d));
     }
 
     [Fact]
     public void TheOldNameStillWorks()
     {
         var d = Sandbox();
-        File.WriteAllText(Path.Combine(d, "name.txt"), "Atamol");
+        File.WriteAllText(Path.Combine(d, "name.txt"), "Player");
 
-        Assert.Equal("Atamol", NameResolver.FromFile(d));
+        Assert.Equal("Player", NameResolver.FromFile(d));
     }
 
-    // both present: the one the build writes today wins, so a stale leftover cannot override a fresh edit
     [Fact]
     public void TheNewNameWinsOverTheOld()
     {
@@ -42,7 +40,6 @@ public class SettingFileNameTests
         Assert.Equal("current", NameResolver.FromFile(d));
     }
 
-    // the shipped file is all comment, which has to read as "unset" rather than as a name
     [Fact]
     public void ACommentOnlyFileIsUnset()
     {
@@ -52,15 +49,14 @@ public class SettingFileNameTests
         Assert.Null(NameResolver.FromFile(d));
     }
 
-    // a new file left as the shipped comment must not shadow an old one someone actually filled in
     [Fact]
     public void AnEmptyNewFileFallsThroughToTheOld()
     {
         var d = Sandbox();
         File.WriteAllText(Path.Combine(d, "username.txt"), "# put your in-game name here\n");
-        File.WriteAllText(Path.Combine(d, "name.txt"), "Atamol");
+        File.WriteAllText(Path.Combine(d, "name.txt"), "Player");
 
-        Assert.Equal("Atamol", NameResolver.FromFile(d));
+        Assert.Equal("Player", NameResolver.FromFile(d));
     }
 
     [Fact]

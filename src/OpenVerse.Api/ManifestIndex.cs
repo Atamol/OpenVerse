@@ -4,16 +4,15 @@ using System.Text;
 
 namespace OpenVerse.Api;
 
-// a client handed another install's manifests asks for a multi-GB download nobody can serve, and it saves whatever it
-// was given, so one bad session poisons its own copy for good
+// A client handed another install's manifests asks for a multi-GB download nobody can serve, and keeps them for good
 public sealed class ManifestIndex
 {
     static readonly string[] CacheDirs = ["a", "b", "s", "v", "m", "f"];
 
-    // the client pre-fetches these before letting you past the title, so a row it can't satisfy has to leave them
+    // The client fetches these before the title screen, so a row that cannot be served has to move out
     static readonly HashSet<string> Predownload = new(StringComparer.Ordinal) { "common", "tutorial" };
 
-    // an existing category that isn't pre-fetched, so unservable rows stay well-formed
+    // an existing category that is not fetched up front
     const string Deferred = "everytmp";
 
     readonly Dictionary<string, Entry> _byName = new(StringComparer.OrdinalIgnoreCase);
@@ -25,7 +24,7 @@ public sealed class ManifestIndex
 
     ManifestIndex() { }
 
-    // a full pass reads tens of GB, so it runs across cores and the sidecar keeps it to once per install
+    // A full pass reads tens of GB, and the sidecar keeps it to once per install
     public static ManifestIndex Build(string bundleDir, string sidecar, Action<string>? log = null)
     {
         var index = new ManifestIndex();
@@ -103,7 +102,7 @@ public sealed class ManifestIndex
 
     public bool TryGet(string assetName, out string md5, out long size)
     {
-        // audio rows carry the cache subdir the filename itself lacks
+        // Audio rows carry the cache subdir, which the file name lacks
         var slash = assetName.LastIndexOf('/');
         var leaf = slash >= 0 ? assetName[(slash + 1)..] : assetName;
         if (_byName.TryGetValue(leaf.Trim(), out var e)) { md5 = e.Md5; size = e.Size; return true; }
@@ -112,8 +111,7 @@ public sealed class ManifestIndex
 
     static string Mib(long bytes) => (bytes / 1048576.0).ToString("0.###", CultureInfo.InvariantCulture);
 
-    // Name,hash,category,sizeMiB,hash,sizeMiB. Columns 1 and 4 are the normal and small-resource variants, and this host
-    // only ever has one copy of a bundle
+    // A row is name,hash,category,sizeMiB,hash,sizeMiB. The second pair is the small variant, and both get the one copy
     public byte[] Rewrite(byte[] manifest, out int rewritten, out int deferred)
     {
         rewritten = 0;

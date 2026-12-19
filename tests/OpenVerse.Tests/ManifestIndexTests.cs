@@ -3,8 +3,7 @@ using OpenVerse.Api;
 
 namespace OpenVerse.Tests;
 
-// a manifest row the client can't satisfy is what wedges it at the title, so the rewrite has to answer for every row:
-// real fingerprint when the bundle is here, out of the pre-fetch categories when it isn't
+// The client hangs at the title on a manifest row it cannot satisfy
 public class ManifestIndexTests : IDisposable
 {
     readonly string _dir = Path.Combine(Path.GetTempPath(), $"ov-mi-{Guid.NewGuid():N}");
@@ -30,7 +29,7 @@ public class ManifestIndexTests : IDisposable
 
     static string[] Lines(byte[] b) => Encoding.UTF8.GetString(b).Split('\n');
 
-    // the real card_shader_common is 297286 bytes and reads as 0.284 in the manifest, so sizes are MiB to three places
+    // The manifest gives sizes in MiB to three places, so 297286 bytes reads as 0.284
     [Fact]
     public void RewritesHashAndSizeFromTheFileOnDisk()
     {
@@ -44,7 +43,7 @@ public class ManifestIndexTests : IDisposable
         var cols = Lines(outp)[0].Split(',');
         Assert.Equal(1, rewritten);
         Assert.Equal(0, deferred);
-        // md5 of 2 MiB of zeroes, and both the normal and small-resource columns carry it
+        // md5 of 2 MiB of zeroes
         Assert.Equal("b2d1236c286a3c0704224fe4105eca49", cols[1]);
         Assert.Equal(cols[1], cols[4]);
         Assert.Equal("2", cols[3]);
@@ -66,7 +65,6 @@ public class ManifestIndexTests : IDisposable
         Assert.Equal(0, rewritten);
         Assert.Equal(1, deferred);
         Assert.NotEqual(category, cols[2]);
-        // the hash stays as-is: it is still the only thing identifying the bundle if it ever shows up
         Assert.Equal("deadbeef", cols[1]);
     }
 

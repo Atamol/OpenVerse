@@ -3,8 +3,7 @@ using System.Text.Json;
 
 namespace OpenVerse.Common;
 
-// grant every collectible card so the deck editor's ownership filter (GetPossessionCardNum > 0) passes
-// alt grants exclude 900-prefix tokens: some alts_ point at summon tokens that share a name but are not collectible
+// Some alts_ point at 900-prefix summon tokens, which share a name but cannot be collected
 public static class UserCardListBuilder
 {
     static bool IsAltGrantable(long id)
@@ -13,7 +12,7 @@ public static class UserCardListBuilder
         return p is >= 100 and <= 129 or >= 701 and <= 720;
     }
 
-    // col0=card_id, col4=is_foil, quote-free so a plain split works. collectible = sets 100-132 + alt 701-722
+    // The first columns hold no quotes, so a plain Split works for them
     public static string BuildFromCsv(string csv, int number = 3)
     {
         var sb = new StringBuilder("[");

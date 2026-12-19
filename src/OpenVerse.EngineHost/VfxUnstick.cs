@@ -4,18 +4,16 @@ using System.Collections.Generic;
 using System.Reflection;
 using Wizard.Battle.View.Vfx;
 
-// EvolveVfx (and any skill with a visual) gates on the asset pipeline: WaitLoadResourceVfx hands off to
-// ResourcesManager.StartCoroutine_LoadAssetGroupAsync and WaitCallbackVfx sits until that load calls back. with no
-// bundles on disk the callback never arrives, so the vfx queue wedges and everything behind it (the end-of-game
-// sequence included) never runs. releasing exactly those two leaf types is the headless reading of "the effect is
-// already loaded". nothing else is touched, so no rules-carrying vfx gets skipped
+// These wait on a load or a voice that never calls back headless, and the end of the game waits behind them in the
+// queue. None carries rules, so ending them skips nothing
 public static class VfxUnstick
 {
     const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
 
+    // PlayCRISoundVfx never ends for a view-less amulet, which has no CriAtomSource and throws in StopVoice
     static readonly HashSet<string> LoadGated = new HashSet<string>
     {
-        "WaitCallbackVfx", "WaitLoadResourceVfx"
+        "WaitCallbackVfx", "WaitLoadResourceVfx", "PlayCRISoundVfx"
     };
 
     static FieldInfo _isEnd;
@@ -41,6 +39,20 @@ public static class VfxUnstick
         }
     }
 
+    // WaitLoadVoiceResourceVfx derives from WaitLoadResourceVfx and waits on the same load
+    static bool IsLoadGated(Type t)
+    {
+        for (; t != null; t = t.BaseType)
+            if (LoadGated.Contains(t.Name)) return true;
+        return false;
+    }
+
+    public static readonly string[] Branches =
+    {
+        "_currentVfx", "_vfxQueue", "_vfxList", "_parallelLoadingVfx", "_sequentialMainVfx", "_loadingVfx", "_mainVfx",
+        "<LoadingVfx>k__BackingField", "<MainVfx>k__BackingField",
+    };
+
     static FieldInfo Find(Type t, string name)
     {
         for (; t != null; t = t.BaseType)
@@ -57,19 +69,18 @@ public static class VfxUnstick
         int n = 0;
         var t = vfx.GetType();
 
-        if (LoadGated.Contains(t.Name))
+        if (IsLoadGated(t))
         {
             var already = vfx is VfxBase vb && vb.IsEnd;
             if (!already) { IsEndField.SetValue(vfx, true); n++; }
             return n;
         }
 
-        // VfxWithLoading keeps its two branches under their own names, so a walker that only knows the sequential and
-        // parallel players' fields stops at it and never sees the load waiters inside
-        foreach (var name in new[] { "_currentVfx", "_vfxQueue", "_vfxList", "_parallelLoadingVfx", "_sequentialMainVfx", "_loadingVfx", "_mainVfx" })
+        // VfxWithLoading keeps its branches under names of its own, with load waiters inside
+        foreach (var name in Branches)
         {
             // WaitLoadEffectVfx derives from SequentialVfxPlayer, whose queue is private, so GetField on the runtime
-            // type alone would not see it
+            // type misses it
             var f = Find(t, name);
             if (f == null) continue;
             var v = f.GetValue(vfx);

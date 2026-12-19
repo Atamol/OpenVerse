@@ -5,9 +5,8 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// The client takes its own id from Matched's selfInfo.viewerId, not from its cache, so the relay owns it. anything the
-// client receives shaped {vid, value} - spin among them - is dropped unless the vid is that client's own, so two seats
-// sharing one id silently discard every such value. A copied install sends the same cached id for both players
+// The client takes its id from Matched's selfInfo.viewerId and drops every {vid, value} that is not its own, so two
+// seats on one id lose them all
 [Collection("Sqlite")]
 public class ViewerIdTests
 {
@@ -51,28 +50,27 @@ public class ViewerIdTests
     public void DistinctClientsKeepTheirOwnIds()
     {
         var r = NewRig();
-        var a = r.Join("sessA", "837123942");
-        var b = r.Join("sessB", "648872311");
+        var a = r.Join("sessA", "100000001");
+        var b = r.Join("sessB", "100000002");
 
-        Assert.Equal(837123942, r.Vid(a));
-        Assert.Equal(648872311, r.Vid(b));
+        Assert.Equal(100000001, r.Vid(a));
+        Assert.Equal(100000002, r.Vid(b));
     }
 
-    // the copied-install case: one cached id for both, so the visitor is moved off it and the owner keeps its own
+    // A copied install sends the same cached id for both players
     [Fact]
     public void ACopiedInstallStillGetsTwoDistinctIds()
     {
         var r = NewRig();
         r.WriteDeck(isOwner: true, ip: "10.0.0.1");
         r.WriteDeck(isOwner: false, ip: "10.0.0.2");
-        var owner = r.Join("sessA", "837123942", ip: "10.0.0.1");
-        var guest = r.Join("sessB", "837123942", ip: "10.0.0.2");
+        var owner = r.Join("sessA", "100000001", ip: "10.0.0.1");
+        var guest = r.Join("sessB", "100000001", ip: "10.0.0.2");
 
         Assert.NotEqual(r.Vid(owner), r.Vid(guest));
-        Assert.Equal(837123942, r.Vid(owner));
+        Assert.Equal(100000001, r.Vid(owner));
     }
 
-    // whichever seat asks, the pair has to agree on who is who, or the two clients disagree about each other's id
     [Fact]
     public void BothSeatsAgreeOnTheSamePairOfIds()
     {
@@ -87,7 +85,7 @@ public class ViewerIdTests
         Assert.NotEqual(r.Vid(owner), r.Vid(guest));
     }
 
-    // a client that sends nothing usable must still get a positive id: 0 would match nothing and drop every {vid,value}
+    // An id of 0 matches nothing, so the client would drop every {vid, value}
     [Fact]
     public void AnUnparseableIdStillBecomesSomethingUsable()
     {

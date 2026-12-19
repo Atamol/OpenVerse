@@ -20,15 +20,16 @@ public sealed class Session
     public bool Ready { get; set; }
     public bool InitBattleSent { get; set; }
     public bool MatchedSent { get; set; }
-    // A pulled cable does not close a TCP socket, so PeerClosed can be minutes late or never. this is the only evidence
-    // the relay has that a peer is still there
+    // A pulled cable does not close a TCP socket, so PeerClosed can come minutes late or never
     public DateTimeOffset LastHeard { get; set; } = DateTimeOffset.UtcNow;
     public bool BattleStartSent { get; set; }
     public bool DealSent { get; set; }
-    // deck cards are Indexed 1..40 (client uses slot+1), so the opening hand is 1-3 and redraws pull slot 4 and up
+    // Deck cards are indexed 1..40, so the opening hand is 1-3 and redraws start at 4
     public int NextDeckIdx { get; set; } = 4;
-    // mulligan redraws: hand position -> replacement deck slot
+    // hand position -> replacement deck slot
     public Dictionary<int, int> Redraws { get; } = new();
+    // the Swap's idxList as sent, which is the order the returned cards went back into the deck
+    public List<int>? SwapOrder { get; set; }
 
     public static readonly bool Chatty =
         Environment.GetEnvironmentVariable("OPENVERSE_LOG_FRAMES")?.Trim().ToLowerInvariant() is "1" or "true" or "on";
@@ -121,8 +122,7 @@ public sealed class Session
 
     void Dispatch(SocketPacket sp, byte[][] binaries)
     {
-        // every inbound frame, not just the ones the hub routes: the Gungnir heartbeat leaves here through OnAliveEmit
-        // and never reaches the hub's dispatch, so counting only those had a live peer look silent within 20s
+        // The Gungnir heartbeat never reaches the hub, so a live but idle peer would look silent from there
         LastHeard = DateTimeOffset.UtcNow;
         OnEvent?.Invoke(this, sp, binaries);
         if (sp.EventName == "alive")
@@ -180,8 +180,8 @@ public sealed class Session
         var envelope = new JsonObject { ["uri"] = uri };
         var body = JsonNode.Parse(JsonSerializer.Serialize(payload)) as JsonObject;
         if (body is not null) foreach (var (k, v) in body) if (k != "uri") envelope[k] = v?.DeepClone();
-        // non-matching URIs (RoomCreate/RoomEntry/etc.) get stocked and never reach OnReceivedEvent when playSeq is set,
-        // because IsMatchingURI only bypasses stock for InitBattle/InitRoomBattle/Matched/InitNetwork
+        // With a playSeq the client stocks RoomCreate, RoomEntry and the like and never hands them on, since
+        // IsMatchingURI lets only InitBattle, InitRoomBattle, Matched and InitNetwork past
         if (withPlaySeq) envelope["playSeq"] = Interlocked.Increment(ref _playSeq);
         Console.WriteLine($"[{Id}] send {uri}: {envelope.ToJsonString()}");
         var chunk = BattleCodec.EncodeMsg(envelope.ToJsonString());
@@ -212,8 +212,7 @@ public sealed class Session
         var envelope = new JsonObject
         {
             ["uri"] = "Gungnir",
-            // scs must stay ONLINE: the client reads scs first and an OFFLINE there means "I am disconnected",
-            // returning before it ever looks at ocs
+            // The client reads scs first, and OFFLINE there means it is cut off itself, so it never looks at ocs
             ["scs"] = "ONLINE",
             ["ocs"] = peerGone ? "OFFLINE" : peerOnline ? "ONLINE" : "WAITING",
         };

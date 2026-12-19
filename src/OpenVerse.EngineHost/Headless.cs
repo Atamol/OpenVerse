@@ -2,8 +2,6 @@ using System;
 using System.Linq;
 using System.Reflection;
 
-// brings the decompiled client up to the state a logged-in game would be in, without Unity. everything here exists
-// because the engine reads static singletons the login/scene flow would have populated
 public static class Headless
 {
     const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -21,7 +19,7 @@ public static class Headless
         try { Types = asm.GetTypes(); }
         catch (ReflectionTypeLoadException ex) { Types = ex.Types.Where(t => t != null).ToArray(); }
 
-        // Data.* holds the login response. three passes because later fields reference earlier ones
+        // Later fields reference earlier ones, so one pass is not enough
         var data = T("Wizard.Data") ?? T("Data");
         for (int i = 0; i < 3; i++) SeedStatics(data);
 
@@ -46,7 +44,7 @@ public static class Headless
         if ((slot != null ? slot.GetValue(null) : slotF.GetValue(null)) != null) { Console.WriteLine("  Data.SystemText already present"); return; }
 
         var st = Blank(stT);
-        // patternTbl is a field initializer, so an uninitialized object leaves it null and Parse indexes into nothing
+        // patternTbl is a field initializer, which a blank object never ran, and Parse indexes into it
         stT.GetField("patternTbl", Any).SetValue(st, new string[2] {
             "{(?<VALUE>[^@{}]*?(?<INDEX>-?\\d+)[^@{}]*?)}",
             "{(?<VALUE>[^@{}]*?(?<INDEX>-?\\d+)[^@{}]*?)@(?<SINGULAR>[^@{}]+?)@(?<PLURAL>[^@{}]+?)}" });
@@ -112,8 +110,7 @@ public static class Headless
         }
     }
 
-    // Resources.Load returns null without a player, and the battle ctor dereferences this one prefab unconditionally.
-    // everything else the client guards on null, so only this entry is planted
+    // Resources.Load returns null here, and this is the one prefab the battle ctor reads without a null check
     static void SeedPrefabs()
     {
         var pm = T("GameMgr").GetField("_prefabMgr", Any).GetValue(GameMgrIns);
@@ -123,8 +120,7 @@ public static class Headless
         dict["Prefab/Game/UnityEventAgent"] = Activator.CreateInstance(goT);
     }
 
-    // the real list comes from a CSV inside a Unity resource bundle, and its ctor also reaches into localisation, so
-    // the eight leaders get their backing fields written straight instead: chara_id N is clan N
+    // The real list comes from a CSV in a resource bundle, and its ctor reaches into localisation. chara_id N is clan N
     static void SeedLeaders()
     {
         var ccT = T("Wizard.ClassCharacterMasterData");
@@ -153,7 +149,7 @@ public static class Headless
         Console.WriteLine("  Data.Master = " + (masterIns?.ToString() ?? "<null>"));
         master.GetProperty("ClassCharacterList", Any).SetValue(masterIns, list);
 
-        // emotion data is looked up by skin id with a bare indexer, so every leader needs an (empty) entry
+        // Emotion data is read by skin id with a bare indexer, so every leader needs an entry
         var emoT = master.GetProperty("_emotionDic", Any);
         var emo = (System.Collections.IDictionary)Activator.CreateInstance(emoT.PropertyType);
         var inner = emoT.PropertyType.GetGenericArguments()[1];
@@ -161,16 +157,23 @@ public static class Headless
         emo[""] = Activator.CreateInstance(inner);
         emoT.SetValue(masterIns, emo);
 
-        // without a login response both sides fall back to a PlayerPrefs leader id of 0, which matches no leader
-        var gm = T("GameMgr");
-        var dm = gm.GetField("_dataMgr", Any).GetValue(GameMgrIns);
-        dm.GetType().GetField("_playerCharaId", Any).SetValue(dm, 1);
-        dm.GetType().GetField("_enemyCharaId", Any).SetValue(dm, 2);
+        // Without a login response both sides get a PlayerPrefs leader id of 0, which matches no leader
+        SetLeaders(0, 0);
         Console.WriteLine("  leaders: player chara 1, enemy chara 2, list=" + list.Count);
     }
 
-    // some of these wrap native handles (CriWare audio wraps cri_ware_unity); the finalizer p/invokes into DLLs not
-    // present and takes the process down from the finalizer thread, so suppress it here
+    // Call before building a board, whose class cards read these. SetPlayerCharaId needs the unseeded MyRotationAllInfo
+    public static void SetLeaders(int playerClan, int enemyClan, int playerSubClass = 10, int enemySubClass = 10)
+    {
+        var dm = T("GameMgr").GetField("_dataMgr", Any).GetValue(GameMgrIns);
+        void Set(string field, int v) => dm.GetType().GetField(field, Any).SetValue(dm, v);
+        Set("_playerCharaId", playerClan is >= 1 and <= 8 ? playerClan : 1);
+        Set("_enemyCharaId", enemyClan is >= 1 and <= 8 ? enemyClan : 2);
+        Set("_playerSubClassId", playerSubClass is >= 1 and <= 8 ? playerSubClass : 10);
+        Set("_enemySubClassId", enemySubClass is >= 1 and <= 8 ? enemySubClass : 10);
+    }
+
+    // Some wrap native handles (CriWare audio), and a finalizer p/invoking into a missing DLL kills the process
     static object Blank(Type t)
     {
         var o = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(t);

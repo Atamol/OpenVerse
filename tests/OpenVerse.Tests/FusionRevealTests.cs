@@ -6,10 +6,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// naming by DESTINATION was the wrong axis. A fusion consumes its ingredients into FusionIngredient(60), emits no
-// `move` record at all, and the destination pass cannot see it. left unnamed, the peer resolves the index against its
-// own placeholders, IsFusionable finds nothing matching {tribe=lord} against a TribeType.ALL filler, the fusion
-// no-ops on one machine, and every later condition reading fusion_ingrediented_card_list is false there
+// A fusion sends no move record for its ingredients, and the peer drops the fusion when it reads one as a placeholder
 [Collection("Sqlite")]
 public class FusionRevealTests
 {
@@ -51,7 +48,6 @@ public class FusionRevealTests
         return r;
     }
 
-    // the message as the relay actually saw it, minus the knownList it will rebuild
     const string Fusion = """
         {"uri":"PlayActions","type":40,"playIdx":5,
          "keyAction":[{"type":4,"cardId":119241030,"selectCard":[121231010]}],
@@ -69,7 +65,6 @@ public class FusionRevealTests
         Assert.Contains(list, e => e!["idx"]!.GetValue<int>() == 1 && e["cardId"]!.GetValue<int>() == 121231010);
     }
 
-    // the destination pass cannot reach it: a fusion emits no move record at all
     [Fact]
     public void TheDestinationPassAloneWouldHaveMissedIt()
     {
@@ -77,7 +72,6 @@ public class FusionRevealTests
         Assert.DoesNotContain(body["orderList"]!.AsArray(), o => o!.AsObject().ContainsKey("move"));
     }
 
-    // isSelf is sender-relative: 0 is the peer's own card, which it already knows in full
     [Fact]
     public void APeerSideTargetIsNotRevealed()
     {
@@ -89,7 +83,6 @@ public class FusionRevealTests
         Assert.Single(list);
     }
 
-    // the same rule covers a targeted play, not just fusion: any actor-side index the peer must look up
     [Fact]
     public void AnActorSideTargetOnAnyPlayIsNamed()
     {
@@ -114,7 +107,7 @@ public class FusionRevealTests
         Assert.Single(list);
     }
 
-    // the filler is what an unresolved deck is padded with, so stating it would claim the peer's own placeholder
+    // An unresolved deck is padded with the filler, so stating it would name a card nobody knows
     [Fact]
     public void TheFillerIsNeverStated()
     {

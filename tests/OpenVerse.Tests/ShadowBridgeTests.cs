@@ -3,11 +3,7 @@ using OpenVerse.Engine;
 
 namespace OpenVerse.Tests;
 
-// The point of these is the net10 -> net48 hop: the server cannot reference the engine host, so everything goes
-// through reflection and a compile proves nothing about it. they skip rather than fail when the engine is absent,
-// since it is built per host and stays out of the repo.
-// each test ends its match before returning: the shadow is a process-global singleton (one match at a time), so a
-// left-open match would make the next test's Begin a no-op and read stale state
+// The server calls the engine host by reflection, so a compile proves nothing about those calls
 [Collection("Engine")]
 public class ShadowBridgeTests
 {
@@ -31,9 +27,6 @@ public class ShadowBridgeTests
         Assert.True(ShadowBridge.WaitIdle());
     }
 
-    // The shadow sits beside live matches, so a message it cannot make sense of has to cost an observation and nothing
-    // else. garbage is the case that matters: the engine's receive path is known to throw out of ReceivedMessage on
-    // short lists and unguarded First() calls
     [Fact]
     public void SwallowsMessagesItCannotMakeSenseOf()
     {
@@ -45,7 +38,7 @@ public class ShadowBridgeTests
         var junk = new[]
         {
             JsonNode.Parse("""{"type":30,"playIdx":1,"isSelf":1}""")!.AsObject(),
-            JsonNode.Parse("""{"type":21,"playIdx":1,"isSelf":1,"targetList":[]}""")!.AsObject(),   // short target list
+            JsonNode.Parse("""{"type":21,"playIdx":1,"isSelf":1,"targetList":[]}""")!.AsObject(),
             JsonNode.Parse("""{"type":"not a number","playIdx":null}""")!.AsObject(),
             JsonNode.Parse("""{}""")!.AsObject(),
             JsonNode.Parse("""{"type":999999,"playIdx":-1,"isSelf":7,"targetList":[{"vid":"x"}]}""")!.AsObject(),
@@ -57,14 +50,12 @@ public class ShadowBridgeTests
         }
         Assert.True(ShadowBridge.WaitIdle(), "the worker died on a message it could not parse");
 
-        // still alive and still readable afterwards: the point is that nothing was taken down
         string state = "";
         ShadowBridge.End((_, s) => state = s);
         Assert.True(ShadowBridge.WaitIdle());
         Assert.Contains("life=", state);
     }
 
-    // A board the engine can describe is a board it can adjudicate. an empty or garbled line means the hop half-worked
     [Fact]
     public void ReportsABoardItCanRead()
     {
@@ -80,11 +71,9 @@ public class ShadowBridgeTests
         Assert.True(ShadowBridge.WaitIdle());
 
         Assert.Contains("life=20", state);
-        // the opening hand was dealt (3 indices asked for): without it the shadow's board never leaves the deck and it
-        // silently fails to track the whole match, which is the bug this guards
         Assert.Contains("hand=3", state);
         Assert.Contains("deck=37", state);
-        // NotFinish: nobody has won a match that has not been played
+        // NotFinish
         Assert.Equal(0, verdict);
     }
 }

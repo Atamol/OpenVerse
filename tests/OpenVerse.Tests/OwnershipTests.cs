@@ -6,7 +6,7 @@ namespace OpenVerse.Tests;
 
 public class OwnershipTests
 {
-    // fixture: a buildable card, its alt illustration (7xx), a same-name token (900) in its alts_, and a standalone token
+    // a card, its alt art (7xx), a token (900) of the same name in its alts_, and an unrelated token
     const string Cards = """
     {
       "100411010":{"id_":100411010,"name_":"a","craft_":"ドラゴン","rarity_":"レジェンド","type_":"フォロワー","pp_":5,"baseAtk_":5,"baseDef_":5,"evoAtk_":7,"evoDef_":7,"trait_":"-","expansion_":"x","baseEffect_":"-","baseFlair_":"-","evoEffect_":"-","evoFlair_":"-","rotation_":false,"tokens_":[],"alts_":[705411010,900411010]},
@@ -26,10 +26,10 @@ public class OwnershipTests
     public void GrantsBuildableAndAltNotToken()
     {
         var ids = CardIds(UserCardListBuilder.BuildJson(new MemoryStream(Encoding.UTF8.GetBytes(Cards))));
-        Assert.Contains(100411010L, ids);   // buildable
-        Assert.Contains(705411010L, ids);   // alt illustration granted as its own id
-        Assert.DoesNotContain(900411010L, ids); // same-name token in alts_ is dropped (not collectible)
-        Assert.DoesNotContain(900111010L, ids); // token, not referenced as an alt
+        Assert.Contains(100411010L, ids);
+        Assert.Contains(705411010L, ids);
+        Assert.DoesNotContain(900411010L, ids);
+        Assert.DoesNotContain(900111010L, ids);
     }
 
     [Fact]
@@ -38,9 +38,9 @@ public class OwnershipTests
         using var doc = JsonDocument.Parse(Cards);
         var alt = CardMasterBuilder.BuildCsv(doc.RootElement).TrimEnd('\n').Split('\n')
             .Select(r => r.Split(',')).Single(r => r[0] == "705411010");
-        Assert.Equal("100411010", alt[63]); // base_card_id -> buildable base (shares 3-copy limit)
-        Assert.Equal("705411010", alt[64]); // normal_card_id stays self: spell art bundle loads from it
-        Assert.Equal("705411010", alt[65]); // resource_card_id stays self so alt art renders
+        Assert.Equal("100411010", alt[63]); // base_card_id, so the alt shares the 3-copy limit
+        Assert.Equal("705411010", alt[64]); // normal_card_id, which the spell art loads from
+        Assert.Equal("705411010", alt[65]); // resource_card_id
     }
 
     [Fact]
@@ -50,9 +50,9 @@ public class OwnershipTests
         Assert.DoesNotContain(1004110100L, plain);
 
         var prem = CardIds(UserCardListBuilder.BuildJson(new MemoryStream(Encoding.UTF8.GetBytes(Cards)), premium: true));
-        Assert.Contains(1004110100L, prem);              // FoilId(100411010)
+        Assert.Contains(1004110100L, prem);
         Assert.Equal(1004110100L, CardMasterBuilder.FoilId(100411010));
-        Assert.DoesNotContain(CardMasterBuilder.FoilId(705411010), prem); // no foil for alt cards
+        Assert.DoesNotContain(CardMasterBuilder.FoilId(705411010), prem);
     }
 
     [Fact]
@@ -77,16 +77,16 @@ public class OwnershipTests
 
         var normal = rows.Single(r => r[0] == "100411010");
         var foil = rows.Single(r => r[0] == "1004110100");
-        Assert.Equal("1004110100", normal[1]); // normal.foil_card_id -> foil id
-        Assert.Equal("0", normal[4]);          // normal not foil
-        Assert.Equal("1", foil[4]);            // foil.is_foil
-        Assert.Equal("100411010", foil[63]);   // foil.base_card_id -> normal
-        Assert.Equal("100411010", foil[64]);   // foil.normal_card_id -> normal
-        Assert.Equal("0", foil[1]);            // foil has no further foil
+        Assert.Equal("1004110100", normal[1]); // foil_card_id
+        Assert.Equal("0", normal[4]);          // is_foil
+        Assert.Equal("1", foil[4]);            // is_foil
+        Assert.Equal("100411010", foil[63]);   // base_card_id
+        Assert.Equal("100411010", foil[64]);   // normal_card_id
+        Assert.Equal("0", foil[1]);            // foil_card_id
         Assert.Equal(CardMasterCodec.Columns.Length, foil.Length);
     }
 
-    // mirrors the client's ConvertCSV_Array: quoted fields keep internal commas, "" is an escaped quote
+    // same rules as the client's ConvertCSV_Array
     static string[] SplitCsvRow(string row)
     {
         var fields = new List<string>();
@@ -115,14 +115,13 @@ public class OwnershipTests
         var vc = new Dictionary<int, string> { [100411010] = "100411010_1,100411010_2,100411010_3" };
         var rows = CardMasterBuilder.BuildCsv(doc.RootElement, null, null, null, true, vc)
             .TrimEnd('\n').Split('\n').Select(SplitCsvRow).ToList();
-        // the RFC4180 parser the client uses keeps every row at the full column count
         Assert.All(rows, r => Assert.Equal(CardMasterCodec.Columns.Length, r.Length));
         var card = rows.Single(r => r[0] == "100411010");
         Assert.Equal("100411010_1", card[55]);
-        Assert.Equal("100411010_3", card[56]);   // evolve = cue _3
-        Assert.Equal("100411010_2", card[57]);   // attack = cue _2
-        Assert.Equal("100411010_1", rows.Single(r => r[0] == "1004110100")[55]); // foil inherits
-        Assert.Equal("0", rows.Single(r => r[0] == "900411010")[55]);            // no cue -> silent
+        Assert.Equal("100411010_3", card[56]);   // evolve
+        Assert.Equal("100411010_2", card[57]);   // attack
+        Assert.Equal("100411010_1", rows.Single(r => r[0] == "1004110100")[55]);
+        Assert.Equal("0", rows.Single(r => r[0] == "900411010")[55]);
     }
 
     [Fact]

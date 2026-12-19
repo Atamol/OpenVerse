@@ -3,8 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace OpenVerse.Common;
 
-// shape must be {sleeve_id} objects, not bare ids (the client reads each element's sleeve_id)
-// ids without a client sleeve_master row fall back to the default at render, so granting all is safe
+// The client reads sleeve_id off each element, so bare ids fail. An id it has no row for renders as the default sleeve
 public static partial class SleeveListBuilder
 {
     public const long DefaultSleeveId = 3000011;

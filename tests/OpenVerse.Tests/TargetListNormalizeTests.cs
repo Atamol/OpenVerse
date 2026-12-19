@@ -3,7 +3,7 @@ using OpenVerse.Battle;
 
 namespace OpenVerse.Tests;
 
-// The client sends targetList but only reads isSelf out of oppoTargetList. The server renamed it per recipient
+// The client sends targetList but reads isSelf only out of oppoTargetList
 public class TargetListNormalizeTests
 {
     static JsonObject Norm(string json)
@@ -13,7 +13,6 @@ public class TargetListNormalizeTests
         return body;
     }
 
-    // a real self-targeting play: isSelf=1 means the target is the SENDER's own follower
     const string SelfTarget = """
         {"playIdx":35,"targetList":[{"targetIdx":12,"isSelf":1,"selectSkillIndex":[1],"skillIndex":[1]}],"type":31}
         """;
@@ -26,14 +25,14 @@ public class TargetListNormalizeTests
         Assert.NotNull(body["oppoTargetList"]);
     }
 
-    // a copy would leave both keys and let dictionary order pick the isSelf-losing parse
+    // With both keys there, dictionary order could pick the parse that loses isSelf
     [Fact]
     public void OriginalKeyIsRemovedNotCopied()
     {
         Assert.False(Norm(SelfTarget).ContainsKey("targetList"));
     }
 
-    // this is a rename, never a viewpoint flip: isSelf must survive byte-for-byte
+    // This renames the key and must never flip isSelf
     [Fact]
     public void EntriesSurviveUntouched()
     {
@@ -48,7 +47,7 @@ public class TargetListNormalizeTests
     public void VidIsNeverInjected()
     {
         var e = Norm(SelfTarget)["oppoTargetList"]!.AsArray()[0]!.AsObject();
-        Assert.False(e.ContainsKey("vid"));  // handler is null in live play, so vid would throw in the receiver
+        Assert.False(e.ContainsKey("vid"));  // The receiver's handler is null in live play, so a vid would throw
     }
 
     [Fact]

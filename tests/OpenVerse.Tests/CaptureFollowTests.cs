@@ -3,9 +3,7 @@ using Xunit.Abstractions;
 
 namespace OpenVerse.Tests;
 
-// everything above Observe on the EngineRole ladder assumes the shadow is on the same board as the clients. that has
-// never been measured against real traffic: the last time it was looked at, most plays were throwing and the pair was
-// answering off an empty board. this drives the captured match through a real MirrorPair and counts what lands
+// Everything above Observe on the EngineRole ladder assumes the shadow is on the same board as the clients
 [Collection("Engine")]
 public class CaptureFollowTests
 {
@@ -29,7 +27,7 @@ public class CaptureFollowTests
             if (l.Contains("not applied")) unapplied.Add(l);
         }
 
-        // the capture's own seed is not recorded, and the pair only needs both halves started from the same one
+        // The capture's own seed is not recorded, and the pair only needs both halves started from the same one
         pair.Begin(7, aFirst: true, selfDeck, oppoDeck, selfHand, oppoHand, Log);
         pair.WaitIdle();
 
@@ -43,8 +41,7 @@ public class CaptureFollowTests
         return new Run(relayed, unapplied, pair);
     }
 
-    // The premise the whole design rests on. not an assertion on zero yet: this records where it actually stands so a
-    // regression is visible, and the number is the thing to drive down
+    // The capture does not replay without drops yet, so this prints them instead of asserting zero
     [Fact]
     public void FollowsTheCapturedMatchAndReportsWhatItDropped()
     {
@@ -63,8 +60,7 @@ public class CaptureFollowTests
         Assert.True(run.Relayed > 0, "the capture carried no relayed rows, so this measured nothing");
     }
 
-    // A board that stopped following says so by going quiet rather than by throwing, so ask it something only a live
-    // board can answer. this is the check that would have caught the shadow sitting on hand 0 / deck 40
+    // A board that stopped following goes quiet rather than throwing, so ask something only a live board can answer
     [Fact]
     public void BothBoardsAreStillLiveAtTheEndOfTheCapture()
     {
@@ -76,8 +72,8 @@ public class CaptureFollowTests
         Assert.True(pair.B.TryCardIdOf(isSelfPlayer: true, 1, out var b), "mirror B could not name its own idx 1");
         _out.WriteLine($"A idx1={a} B idx1={b}");
 
-        // each mirror faces dummies, so neither may have picked up the other's real cards along the way
+        // B played its idx 1 in this capture, so A may know it by now, but never as any other card
         Assert.True(pair.A.TryCardIdOf(isSelfPlayer: false, 1, out var facedByA));
-        Assert.Equal(MirrorPair.Dummy, facedByA);
+        Assert.Contains(facedByA, new[] { MirrorPair.Dummy, b });
     }
 }

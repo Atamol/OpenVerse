@@ -4,38 +4,40 @@ using System.Text.Json.Nodes;
 
 namespace OpenVerse.Engine;
 
-// One headless copy of the client's engine. The engine hangs the current battle off process-wide statics, so each
-// mirror owns its load context and its own worker thread, and two of them are two genuinely separate boards.
-// net48, reached by reflection (EngineHost is not referenceable from net10)
 public sealed class ShadowMirror : IDisposable
 {
     const BindingFlags Pub = BindingFlags.Public | BindingFlags.Static;
 
-    // 250ms was enough for the second question and not for the first: the engine's first call in a fresh context JITs
-    // its way through the receive path, and on a busy machine that overran, so the relay silently priced the card off
-    // its printed cost. The client waits 95s before giving up on a battle, so this is cheap
+    // The first call in a fresh context JITs the whole receive path, and running out prices the card off its printed
+    // cost. The client waits 95s, so this is cheap
     public const int AnswerBudgetMs = 5_000;
 
     public string Name { get; }
 
-    // held, not discarded: the context is collectible, and letting it go unreferenced has the GC unload the engine out
-    // from under a live match ("AssemblyLoadContext is unloading or was already unloaded")
+    // The context is collectible, so without this reference the GC would unload the engine under a live match
     EngineContext? _ctx;
     Type? _host;
     MethodInfo? _boot, _create, _ingest, _verdict, _state, _close, _costOf, _cardIdOf, _answerConditions, _setDeckMirror;
-    MethodInfo? _project, _cursor, _lastVerdict, _playByIntent;
-    // unbounded: a dropped job is a hole in the board, and the board is what every later answer is read off. The old
-    // 256-slot cap turned a slow boot or a busy machine into a silently wrong cost
+    MethodInfo? _project, _projectMany, _cursor, _lastVerdict, _playByIntent, _consistency, _board, _createAfterMulligan;
+    MethodInfo? _projectBeforeTurn, _cards, _answerConditionsFromTwin;
+    // A dropped job is a hole in the board that every later answer is read off, so this has no cap
     readonly BlockingCollection<Action> _work = new();
     Thread? _worker;
     int _inFlight;
     int _handle = -1;
+    int _replayFailures;
+    int _match;
+    readonly ManualResetEventSlim _begun = new(true);
 
     public bool Ready { get; private set; }
     public string? Failure { get; private set; }
     public int Dropped { get; private set; }
     public int Timeouts { get; private set; }
+    public int ReplayFailures => Volatile.Read(ref _replayFailures);
     public bool Live => _handle > 0;
+
+    // A first TurnStart can come in right behind the Ready that queued Begin, before the board is live
+    public bool WaitBegun(int timeoutMs) => _begun.Wait(timeoutMs);
 
     public ShadowMirror(string name) => Name = name;
 
@@ -57,16 +59,22 @@ public sealed class ShadowMirror : IDisposable
             _verdict = _host.GetMethod("Verdict", Pub);
             _state = _host.GetMethod("State", Pub);
             _close = _host.GetMethod("Close", Pub);
-            // optional surface: looked up but not required, null-checked at each call site, so an older host DLL loses
-            // one answer instead of disabling the mirror
+            // These are null-checked at each call site, so an older host DLL loses one answer and not the whole mirror
             _costOf = _host.GetMethod("CostOf", Pub);
             _cardIdOf = _host.GetMethod("CardIdOf", Pub);
             _answerConditions = _host.GetMethod("AnswerConditions", Pub);
+            _answerConditionsFromTwin = _host.GetMethod("AnswerConditionsFromTwin", Pub);
             _setDeckMirror = _host.GetMethod("SetDeckMirror", Pub);
             _project = _host.GetMethod("Project", Pub);
+            _projectMany = _host.GetMethod("ProjectMany", Pub);
+            _projectBeforeTurn = _host.GetMethod("ProjectBeforeTurn", Pub);
             _cursor = _host.GetMethod("RandomCursor", Pub);
             _lastVerdict = _host.GetMethod("LastVerdict", Pub);
             _playByIntent = _host.GetMethod("PlayByIntent", Pub);
+            _consistency = _host.GetMethod("Consistency", Pub);
+            _board = _host.GetMethod("Board", Pub);
+            _cards = _host.GetMethod("Cards", Pub);
+            _createAfterMulligan = _host.GetMethod("CreateAfterMulligan", Pub);
             if (_boot is null || _create is null || _ingest is null || _verdict is null || _state is null || _close is null)
             {
                 Failure = "the host is missing part of its surface";
@@ -89,7 +97,7 @@ public sealed class ShadowMirror : IDisposable
     {
         foreach (var job in _work.GetConsumingEnumerable())
         {
-            try { job(); } catch { /* an observation is never worth taking the server down for */ }
+            try { job(); } catch { /* a throw here would take the server down */ }
             finally { Interlocked.Decrement(ref _inFlight); }
         }
     }
@@ -100,13 +108,12 @@ public sealed class ShadowMirror : IDisposable
         Interlocked.Increment(ref _inFlight);
         if (_work.IsAddingCompleted is false && _work.TryAdd(job)) return true;
         Interlocked.Decrement(ref _inFlight);
-        // unreachable while the queue is unbounded and open, and worth a line if it ever stops being either
+        // unreachable while the queue is unbounded and open
         Dropped++;
         Console.WriteLine($"[{Name}] DROPPED a job ({Dropped} so far) - the board is now incomplete");
         return false;
     }
 
-    // Tests and shutdown only. The relay never blocks on the worker
     public bool WaitIdle(int timeoutMs = 120_000)
     {
         var until = Environment.TickCount64 + timeoutMs;
@@ -118,56 +125,76 @@ public sealed class ShadowMirror : IDisposable
         return true;
     }
 
-    // playerHand/enemyHand are the post-mulligan opening-hand indices: without them the board never leaves the deck
+    // playerHand and enemyHand are post-mulligan indices in position order. playerSwap is the idxList the client sent
     public void Begin(int seed, bool playerFirst, int[] playerDeck, int[] enemyDeck,
                       int[] playerHand, int[] enemyHand, Action<string> log,
-                      int selfIdxSeed = -1, int oppoIdxSeed = -1)
+                      int selfIdxSeed = -1, int oppoIdxSeed = -1,
+                      int playerClan = 0, int enemyClan = 0, int playerSubClass = 10, int enemySubClass = 10,
+                      int[]? playerSwap = null)
     {
+        var afterMulligan = playerSwap is not null && _createAfterMulligan is not null;
+        // An older host takes no leaders and keeps its boot pair
+        object?[] args = afterMulligan
+            ? [seed, playerFirst, playerDeck, enemyDeck, playerHand, playerSwap, enemyHand, playerClan, enemyClan, playerSubClass, enemySubClass, selfIdxSeed, oppoIdxSeed]
+            : _create?.GetParameters().Length >= 10
+            ? [seed, playerFirst, playerDeck, enemyDeck, playerHand, enemyHand, playerClan, enemyClan, playerSubClass, enemySubClass]
+            : [seed, playerFirst, playerDeck, enemyDeck, playerHand, enemyHand];
+        // Cleared here and not in the job, so the relay never reads the last match's counts while this one is queued
+        Interlocked.Increment(ref _match);
+        Interlocked.Exchange(ref _replayFailures, 0);
+        Dropped = 0;
+        Timeouts = 0;
+        _begun.Reset();
         Post(() =>
         {
-            // returning here instead would leave the previous match answering this one's questions off its own board,
-            // and Create's own "already running" guard never gets to fire, so nothing is logged at all
+            // Returning here instead would leave the previous match answering this one's questions
             if (_handle > 0)
             {
                 log($"[{Name}] match {_handle} was never closed, evicting it");
                 _close!.Invoke(null, [_handle]);
                 _handle = -1;
             }
-            _handle = (int)_create!.Invoke(null, [seed, playerFirst, playerDeck, enemyDeck, playerHand, enemyHand])!;
+            _handle = (int)(afterMulligan ? _createAfterMulligan : _create)!.Invoke(null, args)!;
             log(_handle > 0
-                ? $"[{Name}] observing, {(playerFirst ? "player" : "peer")} first"
+                ? $"[{Name}] observing, {(playerFirst ? "player" : "peer")} first{(args.Length > 6 ? $", leaders {playerClan} vs {enemyClan}" : "")}" +
+                  (afterMulligan ? $", hand {string.Join(",", playerHand)} after returning [{string.Join(",", playerSwap!)}], opponent {string.Join(",", enemyHand)}" : "")
                 : $"[{Name}] not started ({HostError()})");
-            if (_handle > 0 && _setDeckMirror is not null && selfIdxSeed != -1
+            // CreateAfterMulligan already took the seeds, before StartBattle
+            if (_handle > 0 && !afterMulligan && _setDeckMirror is not null && selfIdxSeed != -1
                 && _setDeckMirror.Invoke(null, [_handle, selfIdxSeed, oppoIdxSeed]) is not true)
                 log($"[{Name}] deck mirror not installed ({HostError()})");
         });
+        if (!Post(_begun.Set)) _begun.Set();
     }
 
-    // knownList NREs headless through CreateActualCard, but dropping it loses every token's only statement of identity,
-    // so it travels under a key the client never reads and ShadowMatch materializes from it
+    // knownList under a key the client never reads, for ShadowMatch to build the cards no board holds yet
     public const string ShadowKnown = "shadowKnown";
 
     public void Observe(string uri, JsonObject body, bool isPlayer, Action<string> log)
     {
         if (!Ready) return;
-        // copied on the relay thread: it will not keep the node alive for the worker
+        // Flatten on the relay thread, as it does not keep the node alive for the worker
         var flat = Flatten(body);
-        if (flat.Remove("knownList", out var known)) flat[ShadowKnown] = known;
-        // a cardId on a uList entry takes the same CreateActualCard path knownList did, so drop it to the CardId==0
-        // branch (the entry itself stays, since it drives random resolution)
-        if (flat.TryGetValue("uList", out var ul) && ul is List<object?> entries)
-            foreach (var e in entries)
-                if (e is Dictionary<string, object?> d) d.Remove("cardId");
+        // The actor's client never gets these back, and the stock receiver would apply them to the enemy side
+        if (isPlayer)
+        {
+            if (flat.Remove("knownList", out var known)) flat[ShadowKnown] = known;
+            if (flat.TryGetValue("uList", out var ul) && ul is List<object?> entries)
+                foreach (var e in entries)
+                    if (e is Dictionary<string, object?> d) d.Remove("cardId");
+        }
+        else if (flat.TryGetValue("knownList", out var known)) flat[ShadowKnown] = known;
+        // so a failure queued by the last match is not counted on this one
+        var match = Volatile.Read(ref _match);
         Post(() =>
         {
             if (_handle <= 0) return;
             var why = (string)_ingest!.Invoke(null, [_handle, uri, flat, isPlayer])!;
+            if (why.Length > 0 && isPlayer && match == Volatile.Read(ref _match)) Interlocked.Increment(ref _replayFailures);
             if (why.Length > 0) log($"[{Name}] {uri} not applied - {why}");
         });
     }
 
-    // this board's own play, driven the way its client drove it. False means it could not be, and the caller should
-    // fall back to the receive path rather than leave the board without the play
     public bool TryPlayByIntent(int idx, List<object> targets, List<object> choices, out string why,
                                 int timeoutMs = AnswerBudgetMs)
     {
@@ -204,22 +231,51 @@ public sealed class ShadowMirror : IDisposable
         Ask(_costOf, [_handle, isSelfPlayer, idx], o => (int)o!, out cost, -1, timeoutMs,
             "falling back to a value the engine did not supply") && cost >= 0;
 
-    // which card sits at an index, any zone, so one query replaces a per-route reconstruction. 0 = unknown
     public bool TryCardIdOf(bool isSelfPlayer, int idx, out int cardId, int timeoutMs = AnswerBudgetMs) =>
         Ask(_cardIdOf, [_handle, isSelfPlayer, idx], o => (int)o!, out cardId, 0, timeoutMs,
             "falling back to a value the engine did not supply") && cardId != 0;
 
-    // answers the actor's skill-condition queries as ready-made knownList entries. A spec it cannot evaluate has no row
+    // six numbers separated by slashes
+    public bool TryConsistency(out string code, int timeoutMs = AnswerBudgetMs) =>
+        Ask(_consistency, [_handle], o => o as string ?? "", out code, "", timeoutMs, "consistency unanswered")
+        && code.Length > 0;
+
+    // "self.life=20" lines
+    public bool TryBoard(out string text, int timeoutMs = AnswerBudgetMs) =>
+        Ask(_board, [_handle], o => o as string ?? "", out text, "", timeoutMs, "board unanswered") && text.Length > 0;
+
+    // keyed "zone.idx.key"
+    public bool TryCards(bool isSelfPlayer, out Dictionary<string, string> cards, int timeoutMs = AnswerBudgetMs) =>
+        Ask(_cards, [_handle, isSelfPlayer], o => o is System.Collections.IDictionary d
+                ? d.Keys.Cast<object>().ToDictionary(k => (string)k, k => d[k] as string ?? "") : new Dictionary<string, string>(),
+            out cards, new Dictionary<string, string>(), timeoutMs, "cards unanswered") && cards.Count > 0;
+
+    // Runs then on the worker, so nothing waits on it. A side is null once the board holds another match or cannot answer
+    public bool ReadCardsLater(Action<Dictionary<string, string>?, Dictionary<string, string>?> then)
+    {
+        if (!Ready || _cards is not { } cards) return false;
+        var match = Volatile.Read(ref _match);
+        return Post(() =>
+        {
+            Dictionary<string, string>? Read(bool isSelf) =>
+                _handle > 0 && match == Volatile.Read(ref _match) && cards.Invoke(null, [_handle, isSelf]) is System.Collections.IDictionary { Count: > 0 } d
+                    ? d.Keys.Cast<object>().ToDictionary(k => (string)k, k => d[k] as string ?? "") : null;
+            then(Read(true), Read(false));
+        });
+    }
+
+    // A spec it cannot evaluate has no row. fromTwin needs a board that has already played the message
     public bool TryConditionAnswers(bool isSelfPlayer, int cardIdx, JsonArray specs, out JsonArray entries,
-                                    int timeoutMs = AnswerBudgetMs)
+                                    int timeoutMs = AnswerBudgetMs, bool fromTwin = false)
     {
         entries = new JsonArray();
-        if (!Ready || _handle <= 0 || _answerConditions is null || specs.Count == 0) return false;
-        // flattened here, on the relay thread: the worker must not touch nodes the relay still owns
+        var answer = fromTwin ? _answerConditionsFromTwin ?? _answerConditions : _answerConditions;
+        if (!Ready || _handle <= 0 || answer is null || specs.Count == 0) return false;
+        // Flatten here, as the worker must not touch nodes the relay still owns
         var flat = specs.Select(n => (object?)(n is JsonObject o ? Flatten(o) : null)).Where(x => x is not null).ToList();
         if (flat.Count == 0) return false;
 
-        if (!Ask(_answerConditions, [_handle, isSelfPlayer, cardIdx, flat], o => o as List<object>,
+        if (!Ask(answer, [_handle, isSelfPlayer, cardIdx, flat], o => o as List<object>,
                  out var rows, null, timeoutMs, "conditions unanswered") || rows is null)
             return false;
 
@@ -235,13 +291,61 @@ public sealed class ShadowMirror : IDisposable
         if (!Ask(_project, [_handle, isSelfPlayer, idx], o => o as System.Collections.IDictionary,
                  out var d, null, timeoutMs, "card not projected") || d is null || d.Count == 0)
             return false;
-        foreach (System.Collections.DictionaryEntry kv in d)
-            entry[(string)kv.Key] = kv.Value is null ? null : JsonValue.Create(Convert.ToInt32(kv.Value));
+        entry = ToJson(d);
         return true;
     }
 
-    // what a stock client would have decided about the last message this board took. The same check that writes
-    // ConductError on a real client, asked before the message goes out instead of read out of a log afterwards
+    public bool TryProjectMany(bool isSelfPlayer, IEnumerable<int> idxs, out Dictionary<int, JsonObject> entries,
+                               int timeoutMs = AnswerBudgetMs)
+    {
+        entries = new Dictionary<int, JsonObject>();
+        var want = idxs.Distinct().ToList();
+        if (want.Count == 0) return true;
+        if (_projectMany is null)
+        {
+            foreach (var ix in want)
+                if (TryProject(isSelfPlayer, ix, out var one, timeoutMs)) entries[ix] = one;
+            return entries.Count > 0;
+        }
+        if (!Ask(_projectMany, [_handle, isSelfPlayer, want.Cast<object>().ToList()], o => o as System.Collections.IDictionary,
+                 out var all, null, timeoutMs, "cards not projected") || all is null)
+            return false;
+        foreach (System.Collections.DictionaryEntry kv in all)
+            if (kv.Value is System.Collections.IDictionary d && d.Count > 0) entries[Convert.ToInt32(kv.Key)] = ToJson(d);
+        return true;
+    }
+
+    // True with null entries where the host kept no board from before the turn, which is no reason to turn the twin off
+    public bool TryProjectBeforeTurn(bool isSelfPlayer, IEnumerable<int> idxs, out Dictionary<int, JsonObject>? entries,
+                                     int timeoutMs = AnswerBudgetMs)
+    {
+        entries = null;
+        if (_projectBeforeTurn is null) return Ready;
+        var want = idxs.Distinct().Cast<object>().ToList();
+        if (!Ask(_projectBeforeTurn, [_handle, isSelfPlayer, want], o => o as System.Collections.IDictionary,
+                 out var all, null, timeoutMs, "cards before the turn not projected"))
+            return false;
+        if (all is null) return true;
+        entries = new Dictionary<int, JsonObject>();
+        foreach (System.Collections.DictionaryEntry kv in all)
+            if (kv.Value is System.Collections.IDictionary d && d.Count > 0) entries[Convert.ToInt32(kv.Key)] = ToJson(d);
+        return true;
+    }
+
+    static JsonObject ToJson(System.Collections.IDictionary d)
+    {
+        var entry = new JsonObject();
+        foreach (System.Collections.DictionaryEntry kv in d)
+            entry[(string)kv.Key] = kv.Value switch
+            {
+                null => null,
+                string text => JsonValue.Create(text),
+                var v => JsonValue.Create(Convert.ToInt32(v)),
+            };
+        return entry;
+    }
+
+    // the check that writes ConductError on a real client
     public bool TryLastVerdict(out string verdict, out bool passed, int timeoutMs = AnswerBudgetMs)
     {
         passed = true;
@@ -293,11 +397,11 @@ public sealed class ShadowMirror : IDisposable
         _work.CompleteAdding();
         _worker?.Join(5_000);
         Ready = false;
-        // the context is deliberately NOT unloaded: every cached MethodInfo would have to go first, and a half-unloaded
-        // context takes the engine down mid-answer with no exception the caller can see
+        // The context is not unloaded on purpose. Every cached MethodInfo would have to go first, and a half-unloaded
+        // one dies mid-answer with no exception
     }
 
-    // plain BCL collections cross the net10/net48 line unchanged (same runtime types); JSON nodes do not
+    // BCL collections cross the net10/net48 line unchanged, JSON nodes do not
     internal static Dictionary<string, object?> Flatten(JsonObject o)
     {
         var d = new Dictionary<string, object?>(o.Count);

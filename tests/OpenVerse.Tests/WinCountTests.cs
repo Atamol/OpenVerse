@@ -2,8 +2,7 @@ using OpenVerse.Battle;
 
 namespace OpenVerse.Tests;
 
-// RESULT_CODE is self-relative: it names the RECIPIENT's own outcome, so a *Win code means the holder won. The
-// earlier reading here was the opposite, which credited every decided match to the loser
+// RESULT_CODE names the recipient's own outcome, so a *Win code means the one who gets it won
 public class WinCountTests
 {
     [Theory]
@@ -20,17 +19,15 @@ public class WinCountTests
     [InlineData(202)]  // DisconnectLose
     public void LoseCodesMeanTheRecipientLost(int code) => Assert.False(BattleHub.WonBy(code));
 
-    // the pairs the relay actually hands out must credit the side the code says won
     [Theory]
-    [InlineData(101, 102)]  // natural lethal: reporter won
-    [InlineData(102, 101)]  // natural lethal: reporter lost
-    [InlineData(105, 106)]  // retire: the reporter received the retire, so it won
+    [InlineData(101, 102)]  // natural lethal, the reporter won
+    [InlineData(102, 101)]  // natural lethal, the reporter lost
+    [InlineData(105, 106)]  // retire, reported by the winner
     public void RelayCodePairsAgreeOnOneWinner(int reporterCode, int peerCode)
     {
         Assert.NotEqual(BattleHub.WonBy(reporterCode), BattleHub.WonBy(peerCode));
     }
 
-    // a no-contest must not move the score either way
     [Theory]
     [InlineData(1)]    // NoContest
     [InlineData(2)]    // Invalid

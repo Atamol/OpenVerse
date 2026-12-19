@@ -5,9 +5,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// The client never shuffles, it draws deck slots in order, so draw order is entirely the relay's to decide. it used to
-// seed that off (room, viewer) alone, so a rematch in the same room dealt the same cards in the same order.
-// the seed still has to survive a mid-battle reconnect, so it is rolled per battle rather than per session
+// The client draws deck slots in order and never shuffles, so the draw order is all up to the relay
 [Collection("Sqlite")]
 public class DeckShuffleTests
 {
@@ -27,7 +25,7 @@ public class DeckShuffleTests
         return s;
     }
 
-    // 40 distinct ids: a deck of one repeated card shuffles to itself and would pass every assertion here
+    // A deck of one repeated card would pass every test here
     static BattleHub NewHub(out SessionManager sessions)
     {
         sessions = new SessionManager();
@@ -46,7 +44,7 @@ public class DeckShuffleTests
     static int[] Deck(BattleHub hub, Session s) =>
         (int[])typeof(BattleHub).GetMethod("ShuffledDeckFor", MF)!.Invoke(hub, [s])!;
 
-    // what Matched does for each player
+    // same as Matched
     static void StartBattle(BattleHub hub, params Session[] players)
     {
         var seeds = (System.Collections.IDictionary)typeof(BattleHub).GetField("_deckSeed", MF)!.GetValue(hub)!;
@@ -70,7 +68,6 @@ public class DeckShuffleTests
         Assert.Equal(Deck(hub, a), Deck(hub, a));
     }
 
-    // the deck has to follow the player back in, or a reconnect deals them a different hand mid-battle
     [Fact]
     public void AReconnectKeepsTheDeckItWasDealt()
     {
@@ -79,20 +76,18 @@ public class DeckShuffleTests
         StartBattle(hub, a);
         var before = Deck(hub, a);
 
-        // a reconnect is a new socket after the old one closed, so the dead session is gone from the roster first
         sessions.Remove(a);
         var reconnected = MakeSession(sessions, "sessA-again", "room1", "1001");
         Assert.Equal(before, Deck(hub, reconnected));
     }
 
-    // the header viewer_id is not distinct: a copied install sends one cached value for both players, so keying the
-    // shuffle on it collided, the second roll overwrote the first and BOTH players were dealt from one order
+    // A copied install sends the same cached viewer id for both players
     [Fact]
     public void TwoPlayersSharingACachedViewerIdStillGetTheirOwnOrder()
     {
         var hub = NewHub(out var sessions);
-        var a = MakeSession(sessions, "sessA", "room1", "837123942");
-        var b = MakeSession(sessions, "sessB", "room1", "837123942");
+        var a = MakeSession(sessions, "sessA", "room1", "100000001");
+        var b = MakeSession(sessions, "sessB", "room1", "100000001");
         StartBattle(hub, a, b);
 
         Assert.NotEqual(Deck(hub, a), Deck(hub, b));

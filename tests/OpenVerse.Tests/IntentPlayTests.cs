@@ -3,14 +3,13 @@ using OpenVerse.Engine;
 
 namespace OpenVerse.Tests;
 
-// A client never receives its own action, it ran it through OperateMgr. driving the actor's board the same way is what
-// makes it a copy of that client rather than a spectator of it, and the two paths do not touch StableRandom alike
+// A client runs its own action through OperateMgr and never receives it, and the two paths use StableRandom differently
 [Collection("Engine")]
 public class IntentPlayTests
 {
     static string? Csv() => Fixtures.CardMasterCsv();
 
-    // a 1pp 1/1 with no targeting, so a failure is the seam and not the card
+    // a 1 PP 1/1 with no targeting
     const int Plain = 100011010;
     static int[] Deck() => Enumerable.Repeat(Plain, 40).ToArray();
 
@@ -37,7 +36,6 @@ public class IntentPlayTests
         Assert.True(ok, $"the intent seam refused a plain hand play: {why}");
     }
 
-    // the fallback is what makes this safe to ship: a refusal must be reported, not swallowed
     [Fact]
     public void AnIndexNotInHandIsRefusedWithAReason()
     {
@@ -60,8 +58,6 @@ public class IntentPlayTests
         Assert.Contains("target", why);
     }
 
-    // off by default: a board that drives its own play differently is a new way to be wrong, so it stays opt-in until
-    // real matches say otherwise
     [Fact]
     public void IntentDrivingIsOffUnlessAskedFor()
     {

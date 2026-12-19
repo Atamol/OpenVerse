@@ -2,12 +2,6 @@ using System.Text;
 
 namespace OpenVerse.Common;
 
-/// <summary>
-/// command info for --foo-foo bar
-/// </summary>
-/// <param name="description">Explanation of the command. shown in <c>GenerateMan()</c></param>
-/// <param name="commands">actual command(s), without the leading "--". <br/>pass more than one to register aliases
-/// for the same arg (ex: "foo-foo", "f"). <br/>each must be globally unique across every registered arg</param>
 public sealed class CommandExplanation(string description, params string[] commands)
 {
     public string[] Commands { get; } = commands.Length > 0
@@ -15,16 +9,9 @@ public sealed class CommandExplanation(string description, params string[] comma
         : throw new ArgumentException("CommandExplanation needs at least one command", nameof(commands));
     public string Description { get; } = description;
 
-    // False for boolean switches like --help, which take no following value. Set via the object initializer:
-    // new CommandExplanation("...", "help") { TakesValue = false }
     public bool TakeValue { get; init; } = true;
 }
 
-/// <summary>
-/// Easy way to implement command args.<br/>
-/// Register arg names with <c>RegisterArg()</c>, and read args with <c>ReadArg()</c> or <c>HasFlag()</c>.<br/>
-/// Use <c>GenerateMan()</c> to show a manual via --help or something.
-/// </summary>
 public static class CmdHelper
 {
     private static readonly Dictionary<Enum, string[]> enum2str = new();
@@ -34,8 +21,6 @@ public static class CmdHelper
 
     public static void RegisterArg<T>(T key, CommandExplanation explanation) where T : Enum
     {
-        // a command already spelled with a leading '-' (ex: "-h") is used as-is, so short single-dash
-        // aliases stay single-dash instead of becoming "--h"
         var flags = explanation.Commands.Select(c => c.StartsWith('-') ? c : "--" + c).ToArray();
         foreach (var flag in flags)
             if (!registeredFlags.Add(flag))
@@ -46,15 +31,6 @@ public static class CmdHelper
     }
 
 
-    /// <summary>
-    /// If the args has --foo bar and the given key is for --foo, returns bar.
-    /// If the key is not found, returns null.
-    /// </summary>
-    /// <typeparam name="T"></typeparam>
-    /// <param name="args"></param>
-    /// <param name="key"></param>
-    /// <returns></returns>
-    /// <exception cref="InvalidOperationException"></exception>
     public static string? ReadArg<T>(string[] args, T key) where T : Enum
     {
         if (!enum2str.TryGetValue(key, out var flags))
@@ -67,8 +43,6 @@ public static class CmdHelper
         return null;
     }
 
-    // presence check for boolean switches (TakesValue = false) like --help, which have no following value for
-    // ReadArg to return
     public static bool HasFlag<T>(string[] args, T key) where T : Enum
     {
         if (!enum2str.TryGetValue(key, out var flags))
@@ -76,7 +50,6 @@ public static class CmdHelper
         return flags.Any(args.Contains);
     }
 
-    // the text a tool prints for `--help`, in registration order
     public static string GenerateMan()
     {
         if (order.Count == 0) return "Usage:\n";

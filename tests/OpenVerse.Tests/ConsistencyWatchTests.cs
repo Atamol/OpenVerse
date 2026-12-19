@@ -4,8 +4,6 @@ using Xunit.Abstractions;
 
 namespace OpenVerse.Tests;
 
-// The capture is a real match relayed by OpenVerse, and it desyncs partway through without anyone noticing at the time.
-// the comparator has to find that, so the assertion is not "clean" but "clean until boundary 9"
 public class ConsistencyWatchTests
 {
     readonly ITestOutputHelper _out;
@@ -52,7 +50,7 @@ public class ConsistencyWatchTests
         Assert.Equal([CodePart.Totals, CodePart.InPlay], div!.Parts);
     }
 
-    // A client repeats Judge. only the one answering the peer's TurnEnd is a boundary
+    // A client repeats Judge, and only the one that answers the peer's TurnEnd is a boundary
     [Fact]
     public void IgnoresAJudgeFromTheSameSideAsTheTurnEnd()
     {
@@ -62,7 +60,6 @@ public class ConsistencyWatchTests
         Assert.Equal(0, w.Boundaries(Battle));
     }
 
-    // the point of the window: the break localises to the messages since the last agreement, not to a turn number
     [Fact]
     public void CarriesWhatWasRelayedSinceTheLastAgreement()
     {
@@ -76,11 +73,9 @@ public class ConsistencyWatchTests
         w.NoteTurnEnd(Battle, "B", Code("140", "56", "0", "143", "17", "0"));
         var div = w.NoteJudge(Battle, "A", Code("143", "17", "999", "140", "56", "0"));
 
-        // the agreed boundary cleared the window, so only the suspect half of the match is carried
         Assert.Equal(["B PlayActions idx=7 card=900000000", "B TurnEnd"], div!.Window);
     }
 
-    // every later break is downstream of the first, so only the first one is worth a window
     [Fact]
     public void CarriesTheWindowOnlyOnTheFirstBreak()
     {
@@ -94,7 +89,6 @@ public class ConsistencyWatchTests
         Assert.Empty(w.NoteJudge(Battle, "A", Code("1", "1", "9", "1", "1", "1"))!.Window);
     }
 
-    // one break can be a straggler, a run of them is a match that is not repairing itself
     [Fact]
     public void CountsConsecutiveBreaksAndForgetsThemOnAgreement()
     {
@@ -118,8 +112,7 @@ public class ConsistencyWatchTests
         Assert.Equal(0, w.Boundaries(Battle));
     }
 
-    // TurnEnd is relayed so its author is the peer of the session it was sent to, while Judge is authored by that session
-    // (the same attribution ShadowCostFidelityTests uses)
+    // A TurnEnd comes from the peer of the session it went to, while a Judge comes from that session itself
     [Fact]
     public void FindsTheDesyncInTheShippedCapture()
     {
@@ -155,7 +148,6 @@ public class ConsistencyWatchTests
 
         Assert.Equal([1, 2, 3, 4, 5, 6, 7, 8], clean);
         Assert.Equal([9, 10, 11], broke.Select(d => d.Boundary));
-        // the first break is the peer's board vanishing from the actor's view, which is "the card they played never showed up"
         Assert.Contains(CodePart.InPlay, broke[0].Parts);
     }
 }

@@ -2,18 +2,15 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// The client tests every received message against its own board and writes ConductError when it refuses one, then ships
-// that log to add_client_log. it is the only desync verdict that is not ours, so it is the one worth counting
 public class ConductErrorTests
 {
-    // shapes lifted from a real session's add_client_log body
     const string Sample =
-        "ID:837123942 {\\n&&1/16:34:2:382:[bid 47681 vid 837123942]CardID112821010Idx40 IsOperateReceive notHandCard" +
-        "&&1/16:34:2:383:[bid 47681 vid 837123942]ConductError" +
-        "&&1/16:34:20:072:[bid 47681 vid 837123942]IsOperateReceive actionCard null" +
-        "&&1/16:34:20:073:[bid 47681 vid 837123942]ConductError" +
-        "&&1/16:34:58:616:[bid 47681 vid 837123942]IsOperateReceive playCard null" +
-        "&&1/16:34:58:616:[bid 47681 vid 837123942]ConductError \\n}";
+        "ID:100000001 {\\n&&1/16:34:2:382:[bid 47681 vid 100000001]CardID112821010Idx40 IsOperateReceive notHandCard" +
+        "&&1/16:34:2:383:[bid 47681 vid 100000001]ConductError" +
+        "&&1/16:34:20:072:[bid 47681 vid 100000001]IsOperateReceive actionCard null" +
+        "&&1/16:34:20:073:[bid 47681 vid 100000001]ConductError" +
+        "&&1/16:34:58:616:[bid 47681 vid 100000001]IsOperateReceive playCard null" +
+        "&&1/16:34:58:616:[bid 47681 vid 100000001]ConductError \\n}";
 
     [Fact]
     public void ReadsEveryRefusalWithItsReason()
@@ -24,10 +21,9 @@ public class ConductErrorTests
         Assert.Equal(["IsOperateReceive notHandCard", "IsOperateReceive actionCard null", "IsOperateReceive playCard null"],
                      found.Select(c => c.Reason));
         Assert.All(found, c => Assert.Equal("47681", c.BattleId));
-        Assert.All(found, c => Assert.Equal("837123942", c.ViewerId));
+        Assert.All(found, c => Assert.Equal("100000001", c.ViewerId));
     }
 
-    // the card id is what ties a refusal back to the play the relay could not price
     [Fact]
     public void NamesTheCardWhenTheClientDid()
     {
@@ -47,12 +43,11 @@ public class ConductErrorTests
         Assert.DoesNotContain("card", second.ToString());
     }
 
-    // a skill-selection refusal logs its own check first, so it must not be reported as a bare ConductError
     [Fact]
     public void ReadsASkillSelectionRefusal()
     {
-        var log = "&&1/16:57:48:585:[bid 98731 vid 648872311]IsOperateReceive IsSelectSkillCheck" +
-                  "&&1/16:57:48:586:[bid 98731 vid 648872311]ConductError";
+        var log = "&&1/16:57:48:585:[bid 98731 vid 100000002]IsOperateReceive IsSelectSkillCheck" +
+                  "&&1/16:57:48:586:[bid 98731 vid 100000002]ConductError";
 
         var found = ClientLog.Read(log);
 
@@ -69,7 +64,6 @@ public class ConductErrorTests
         Assert.Empty(ClientLog.Read(log));
     }
 
-    // a battle that never desynced must not produce a phantom, and an entry with no bracket must not throw
     [Fact]
     public void IgnoresMalformedEntries()
     {

@@ -5,8 +5,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// the client tears the battle socket down between games, so from game 2 on the seat cannot be read off connect order:
-// two remote players race to reconnect and the loser gets handed the other one's class, deck, sleeve, name and score
+// The client closes the battle socket between games, so from game 2 on the connect order says nothing about the seat
 [Collection("Sqlite")]
 public class SeatPinTests
 {
@@ -65,7 +64,6 @@ public class SeatPinTests
         Assert.False(r.IsOwner(b));
     }
 
-    // RoomEntry names the visitor, which pins the other seat just as well
     [Fact]
     public void PinsTheOwnerFromRoomEntryAlone()
     {
@@ -78,7 +76,6 @@ public class SeatPinTests
         Assert.False(r.IsOwner(b));
     }
 
-    // the regression: game 2 reconnects in the opposite order, and connect order would hand each player the other's row
     [Fact]
     public void HoldsTheSeatWhenTheVisitorReconnectsFirst()
     {
@@ -111,8 +108,7 @@ public class SeatPinTests
         Assert.False(r.IsOwner(c));
     }
 
-    // two clients have been seen sending the same cached viewer id. The pin then matches everyone, so both players get
-    // the owner's class, deck and name - worse than the race it was meant to fix
+    // Two clients can send the same cached viewer id, and the pin then matches both
     [Fact]
     public void IgnoresThePinWhenBothSocketsClaimTheSameViewer()
     {
@@ -125,8 +121,6 @@ public class SeatPinTests
         Assert.False(r.IsOwner(b));
     }
 
-    // the source IP is the only discriminator neither client picks for itself, so it settles the seat even when both
-    // sockets claim the same viewer and reconnect in the wrong order
     [Fact]
     public void TheSourceIpSettlesItWhenTheViewerIdCannot()
     {
@@ -141,7 +135,6 @@ public class SeatPinTests
         Assert.False(r.IsOwner(guest));
     }
 
-    // two players behind one address, so the IP proves nothing and the older rules take over rather than guessing
     [Fact]
     public void OneAddressForBothFallsThrough()
     {
@@ -155,7 +148,6 @@ public class SeatPinTests
         Assert.True(r.IsOwner(a));
     }
 
-    // with nothing pinned the old rule still applies, so an unpinned room degrades instead of throwing
     [Fact]
     public void FallsBackToConnectOrder()
     {

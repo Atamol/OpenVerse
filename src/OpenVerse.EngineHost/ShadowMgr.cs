@@ -30,8 +30,7 @@ public class ShadowBattleEnemy : BattleEnemy
     }
 }
 
-// InPlayCardReflection.Attack registers the attacker/target pair with the player's AttackSelectControl only so the
-// arrow UI can draw, and there is no view here
+// Attack registers the pair only so the arrow UI can draw
 public class ShadowInPlayCardReflection : InPlayCardReflection
 {
     public ShadowInPlayCardReflection(BattleManagerBase m, OperateMgr o) : base(m, o) { }
@@ -45,9 +44,8 @@ public class ShadowOperateReceive : OperateReceive
     protected override InPlayCardReflection CreateNetworkInPlayAction() => new ShadowInPlayCardReflection(_battleMgr, _operateMgr);
 }
 
-// WatchOperationCollection is the only collection that honours _isPlayer on both sides, and NetworkOperationCollection
-// hardcodes BattleEnemy. its watch-only ctor leaves _watchBattleMgr null, so every member that reaches through it
-// (all presentation) is stubbed here
+// WatchOperationCollection is the only one that honours _isPlayer on both sides. Its ctor leaves _watchBattleMgr null,
+// so every member that reaches through it is stubbed here
 public class ShadowOperationCollection : WatchOperationCollection
 {
     public ShadowOperationCollection(NetworkBattleManagerBase m, OperateMgr o, NetworkBattleReceiver.ReceiveData d, NetworkBattleData n, bool isPlayer)
@@ -59,8 +57,7 @@ public class ShadowOperationCollection : WatchOperationCollection
     public override void TurnEndReady() { }
     public override void SelectObjectOperation() { }
 
-    // same dispatch as the stock body minus SlideObjectReceiveCtrl and BattleView.ClearSelectSkillActCard, both of
-    // which go through the null _watchBattleMgr
+    // the stock body minus SlideObjectReceiveCtrl and ClearSelectSkillActCard, which go through _watchBattleMgr
     public override void SelectSkillOperation(PlayHandCardReflection play, InPlayCardReflection inPlay)
     {
         var act = _receivedData._isEvolveTargetSelect
@@ -92,20 +89,19 @@ public class ShadowOperationCollection : WatchOperationCollection
         }
     }
 
-    // transcription of the private WatchOperationCollection.IsTargetSelf
+    // WatchOperationCollection.IsTargetSelf, which is private
     bool TargetIsPlayerSide() => _receivedData.isSelf == _receivedData._isPlayerCard;
     public override void TurnEndWithSkillActivationOperation(PlayHandCardReflection p, InPlayCardReflection i) { }
     public override void MaintenanceOperation() { }
     public override void ChatStampOperation() { }
 
-    // the stock body calls JudgeResultReceive then BattleFinishReceiveAfterFinishBattleSend, which emits on the wire
+    // The stock body calls JudgeResultReceive then BattleFinishReceiveAfterFinishBattleSend, which emits on the wire
     public static NetworkBattleReceiver.RESULT_CODE LastFinishCode = NetworkBattleReceiver.RESULT_CODE.NotFinish;
     public override void BattleFinishOperation() { LastFinishCode = _receivedData.result; }
     public override void JudgeResultOperation() { LastFinishCode = _receivedData.result; }
 }
 
-// every checker this drives is a socket-liveness watchdog (disconnect, missing turn start) on a coroutine, and
-// BattleCoroutine needs a scene prefab. None of it is rules
+// The checkers are socket watchdogs, and the BattleCoroutine they run on needs a scene prefab
 public class NullReceiveIntervalTrigger : ReceiveIntervalTrigger
 {
     public override void ReceiveDataCheck(NetworkBattleManagerBase m, NetworkBattleData d, bool isPlayer, bool isExTurn) { }
@@ -115,15 +111,16 @@ public class ShadowMgr : NetworkBattleManagerBase
 {
     public ShadowMgr(IBattleMgrContentsCreator c) : base(c)
     {
+        // The base built these around the stock battle data, whose card replacement needs a prefab and loses knownList
+        networkBattleData = new HeadlessBattleData(this);
+        _networkBattleSetupCardEventBase = new NetworkBattleSetupCardEvent(this, RegisterActionManager, networkBattleData);
+        operateReceiveChecker = new OperateReceiveChecker(this, networkBattleData);
         OperateReceive = new ShadowOperateReceive(this, RegisterActionManager, OperateMgr, networkBattleData);
         receiveIntervalTrigger = new NullReceiveIntervalTrigger();
-        // NetworkSkill_token_draw goes to CreateBattleCardWithGameObject directly, so the players' CreateCard override
-        // never sees it and the token creation lands on a card prefab. this is the client's own view-less card builder,
-        // the one recovery installs, a different seam from IsRecovery that sets no other flag
+        // NetworkSkill_token_draw calls CreateBattleCardWithGameObject directly and lands on a card prefab. This is the
+        // view-less builder recovery installs, without raising IsRecovery
         SetupCreateBattleCardFunc(true);
-        // The base NetworkBattleReceiver never parses the SelectSkill payload: _selectSkillOperation, _isPlayerCard and
-        // _isEvolveTargetSelect are only ever assigned in NetworkWatchBattleReceiver. A node that ingests both sides
-        // needs the watch receiver, and its ctor takes the plain manager
+        // Only NetworkWatchBattleReceiver parses the SelectSkill payload
         typeof(NetworkBattleManagerBase)
             .GetField("networkReceiver", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
             .SetValue(this, new NetworkWatchBattleReceiver(this));
@@ -131,9 +128,7 @@ public class ShadowMgr : NetworkBattleManagerBase
 
     public override bool IsVirtualBattle => true;
 
-    // The stock body clones a scene prefab, so every choice / accelerate / crystallize play throws headless and the
-    // token is never minted. The throw is swallowed by the vfx player, so it costs a spellboost charge and a later
-    // attack on the missing card rather than showing up as an error. this is the client's own view-less construction
+    // The stock body clones a scene prefab, and the vfx player swallows the throw, so the token silently goes missing
     protected override BattleCardBase CreateTransformCardWithGameObject(int cardId, BattleCardBase originalCard, bool isPlayer, bool isChoice)
     {
         var hit = TransformCardList.FirstOrDefault(c => c.CardId == cardId && c.IsPlayer == isPlayer
@@ -151,20 +146,41 @@ public class ShadowMgr : NetworkBattleManagerBase
     protected override BattleEnemy CreateBattleEnemy()
         => new ShadowBattleEnemy(this, _battleCamera, _backGround, CreateEnemyInnerOptionsBuilder());
 
-    // records what the stock client would have done with each message without changing the routing, so a silent drop
-    // shows up as a checker verdict rather than as nothing at all
+    // The routing ignores the verdict, which is kept so a play the stock client would drop does not pass unseen
     public readonly List<string> CheckerVerdicts = new List<string>();
     public bool LastCheckerPassed = true;
 
     protected override NetworkOperationCollectionBase CreateNetworkOperationCollection(NetworkBattleReceiver.ReceiveData d, bool isPlayer)
     {
         LastCheckerPassed = IsOperateReceiveCheck();
-        CheckerVerdicts.Add(d.dataUri + "/" + d.actionType + "/isPlayer=" + isPlayer + " -> " + (LastCheckerPassed ? "pass" : "FAIL"));
+        CheckerVerdicts.Add(d.dataUri + "/" + d.actionType + "/isPlayer=" + isPlayer + " -> " + (LastCheckerPassed ? "pass" : "FAIL " + RefusalReason(d)));
         return new ShadowOperationCollection(this, OperateMgr, d, networkBattleData, isPlayer);
     }
 
-    // base reaches SBattleLoad.m_TurnEndBtnUI. everything above that line is BattleManagerBase.StartOpening, replayed
-    // here because a grandparent call is not expressible
+    // The stock check only writes its reason to the client's trace file, so a hand play's steps are retaken in order
+    string RefusalReason(NetworkBattleReceiver.ReceiveData d)
+    {
+        try
+        {
+            if (d.actionType != NetworkBattleDefine.PlayActionType.PLAY_HAND && d.actionType != NetworkBattleDefine.PlayActionType.PLAY_HAND_SELECT)
+                return "";
+            var play = networkBattleData.GetPlayCard();
+            if (play == null) return "(no knownList entry for the played card)";
+            var card = NetworkBattleGenericTool.GetIndexToCardBase(this, BattleEnemy, play.Index);
+            if (card == null) return $"(idx {play.Index} is on no board)";
+            var at = NetworkBattleGenericTool.GetCardPlaceState(BattleEnemy, play.Index);
+            if (at != NetworkBattleDefine.NetworkCardPlaceState.Hand) return $"(idx {play.Index} {card.CardId} is in {at}, not hand)";
+            if (d.IsAcceleratedOrCrystallize) return "(accelerate or crystallize check)";
+            var cost = card.CheckConditionFixedUseCost(isPrePlay: true) ? card.CalcFixedUseCost(card.SelfBattlePlayer.Pp) : card.Cost;
+            if (BattleEnemy.Pp < cost) return $"(pp {BattleEnemy.Pp}/{BattleEnemy.PpTotal} below cost {cost} of {card.CardId})";
+            if (!card.IsSpell && BattleEnemy.ClassAndInPlayCardList.Count > 5) return "(field full)";
+            if (card.SelfBattlePlayer.Class.SkillApplyInformation.IsCantPlay(card)) return "(cannot be played)";
+            return "(select or choice check)";
+        }
+        catch (Exception e) { return "(" + e.GetType().Name + " while naming the reason)"; }
+    }
+
+    // base reaches SBattleLoad.m_TurnEndBtnUI, so the rest of BattleManagerBase.StartOpening is replayed here
     public override void StartOpening(int firstAttack)
     {
         SetupInitialGameState(firstAttack == 0, true, 20, 20);
@@ -172,8 +188,8 @@ public class ShadowMgr : NetworkBattleManagerBase
         VfxMgr.RegisterSequentialVfx(BattlePlayer.StartSkillWhenBattleStart(new SkillProcessor()));
     }
 
-    // The networked override is the finish handshake: it hangs AckEmitBattleFinish off RealTimeNetworkAgent.OnAck
-    // (null here) and emits TurnEndFinal. The judgement it gates on is kept, the handshake is not
+    // The networked override is the finish handshake. It hangs AckEmitBattleFinish off RealTimeNetworkAgent.OnAck,
+    // which is null here, and emits TurnEndFinal
     public NetworkBattleReceiver.RESULT_CODE TerminalCode = NetworkBattleReceiver.RESULT_CODE.NotFinish;
 
     public override VfxBase JudgeBattleResult()
@@ -183,7 +199,7 @@ public class ShadowMgr : NetworkBattleManagerBase
         return NullVfx.GetInstance();
     }
 
-    // both of these are wire emissions with no rules behind them
+    // wire emissions with no rules behind them
     protected override void SetupNetworkEvent(bool isRecovery) { }
     public override void SendEcho(int playIndex, NetworkBattleDefine.PlayActionType t, bool isNotActiveSeq = false, bool isTurnStart = false) { }
 }

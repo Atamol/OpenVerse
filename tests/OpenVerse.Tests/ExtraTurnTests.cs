@@ -6,10 +6,8 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// The turn starts when the relay echoes a Judge back to a client. A client only emits Judge when it is NOT its turn, so
-// normally the echo goes to the sender. an extra turn inverts that: Dimension Shift makes the caster end its turn like
-// any other, so the OPPONENT emits the Judge and the turn has to go back to the caster. echoing to the sender left the
-// caster staring at a greyed-out end-turn button while the opponent's screen showed the caster's turn running
+// The turn goes to whoever gets the Judge echoed back, normally its sender. An extra turn's Judge comes from the
+// opponent, so that echo has to go to the caster instead
 [Collection("Sqlite")]
 public class ExtraTurnTests
 {
@@ -57,7 +55,6 @@ public class ExtraTurnTests
         };
     }
 
-    // the grant rides inside orderList on the play that won it, alongside move/alter, and isSelf is actor-relative
     static JsonObject ExtraTurn(int count, int isSelf = 1) => new()
     {
         ["orderList"] = new JsonArray
@@ -83,7 +80,6 @@ public class ExtraTurnTests
         Assert.Null(r.TurnGoesTo(r.A));
     }
 
-    // the caster ends its turn, so it is the OPPONENT that emits the Judge for that turn end
     [Fact]
     public void SendsTheTurnBackToTheCasterWhenTheOpponentJudges()
     {
@@ -92,7 +88,6 @@ public class ExtraTurnTests
         r.Play(r.A, ExtraTurn(1));
 
         Assert.Same(r.A, r.TurnGoesTo(r.B));
-        // one grant, one turn: the next Judge from B is an ordinary handoff to B
         Assert.Same(r.B, r.TurnGoesTo(r.B));
     }
 
@@ -108,7 +103,6 @@ public class ExtraTurnTests
         Assert.Same(r.B, r.TurnGoesTo(r.B));
     }
 
-    // isSelf 0 means the play granted the turn to the other side
     [Fact]
     public void CreditsTheGrantToTheSideItNames()
     {

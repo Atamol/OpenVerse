@@ -13,8 +13,8 @@ public static class BattleCodec
         return WireCrypto.DecryptNode(encrypted);
     }
 
-    // "hand" emits are plaintext MessagePack(JSON array), no AES. pubSeq sits at array index 3
-    // ([uri, viewerId, udid, pubSeq, ...params]); echoing it back is what unblocks the client emit queue
+    // "hand" emits are MessagePack with no AES, holding a JSON array [uri, viewerId, udid, pubSeq, ...]. Echoing pubSeq
+    // back is what unblocks the client's emit queue
     public static int DecodeHandPubSeq(byte[] chunk)
     {
         var data = chunk.Length > 0 && chunk[0] == 0x04 ? chunk[1..] : chunk;

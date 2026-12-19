@@ -7,17 +7,13 @@ using Wizard.BattleMgr;
 
 public static class ShadowReconciler
 {
-    // A draw names its index only in orderList, which the receive path drops (the engine re-simulates and takes its own
-    // deck top). Index is not deck order either (the client reshuffles index assignment off idxChangeSeed on every card
-    // entering the deck), so the two never line up on their own. so every card the actor drew is still in the shadow's
-    // deck: the play is accepted and charged but nothing leaves the deck, and the later ATTACK/EVOLUTION find null in
-    // ClassAndInPlayCardList. each message says where its cards were (move from/to, plus what the action type implies),
-    // so put them there before the engine reads it and its own simulation does the rest
+    // A draw names its index only in orderList, which the receive path drops, and the engine takes its own deck top
+    // instead. Left alone the real card stays in the shadow's deck, its play is charged but does nothing, and a later
+    // attack finds null in ClassAndInPlayCardList
 
     const int Deck = 0, Hand = 10, Field = 20, Cemetery = 30, Banish = 40, Create = 50;
 
-    // the turn draw rides on the turn messages, not on a play, and skipping them leaves every drawn card stuck in the
-    // shadow's deck for the rest of the match
+    // The turn draw rides on the turn messages, so without them every drawn card stays in the shadow's deck
     static bool Carries(string uri) =>
         uri == "PlayActions" || uri == "TurnStart" || uri == "TurnEndActions" || uri == "TurnEnd";
 
@@ -25,8 +21,7 @@ public static class ShadowReconciler
 
     static readonly HashSet<int> SeenSelf = new HashSet<int>(), SeenOppo = new HashSet<int>();
 
-    // The census is per match, and a room plays many. carrying it over makes Place refuse evictions the new match needs,
-    // so every battle after the first ran against the previous one's indices
+    // The census is per match. Carried over, it makes Place refuse evictions the new match needs
     public static void Reset()
     {
         SeenSelf.Clear();
@@ -47,7 +42,7 @@ public static class ShadowReconciler
             var d = m.isSelf ? self : oppo;
             if (!d.ContainsKey(m.idx) && m.from != Create) d[m.idx] = m.from;
         }
-        // the acting card itself: hand for a play, board for an attack or an evolution
+        // 10 is an attack, 20 and 21 an evolution
         if (playIdx > 0 && !self.ContainsKey(playIdx))
             self[playIdx] = (type == 10 || type == 20 || type == 21) ? Field : Hand;
         foreach (var t in Targets(body, isPlayer))
@@ -56,8 +51,7 @@ public static class ShadowReconciler
                 var d = t.onActorSide ? self : oppo;
                 if (!d.ContainsKey(t.idx)) d[t.idx] = Field;
             }
-        // an alter (spellboost / cost) can only land on a card in hand, so its idx list is a partial census of the
-        // actor's hand, and this puts the select target of a spellboost-charging spell where the spell can find it
+        // An alter can only land on a card in hand, so its idx list tells part of the actor's hand
         foreach (var kv in Alters(body))
         {
             var d = kv.Value ? self : oppo;
@@ -72,9 +66,8 @@ public static class ShadowReconciler
         Place(mgr, isPlayer ? (BattlePlayerBase)mgr.BattleEnemy : mgr.BattlePlayer, oppo, isPlayer ? SeenOppo : SeenSelf);
     }
 
-    // after the engine re-simulated the play: it drew its own deck top wherever the play drew a card, so the card the
-    // wire actually drew is still in the deck and the next message naming it would have to hoist it. draw the named
-    // ones now, while the play that caused them is still the last thing that happened
+    // The engine drew its own deck top, so the card the wire drew is still in the deck. Swap it in before the next
+    // message names it
     public static void RepairAfter(BattleManagerBase mgr, string uri, Dictionary<string, object> body, bool isPlayer)
     {
         if (!Carries(uri)) return;
@@ -101,9 +94,7 @@ public static class ShadowReconciler
         }
         if (draw.Count == 0) return;
 
-        // DrawCards discards straight to the cemetery past nine cards, and the hand is over-full precisely because the
-        // shadow drew cards of its own choosing. Give those back first: they stand in for the cards this call is about
-        // to put where they belong
+        // DrawCards discards past nine cards, so the ones the shadow drew on its own go back to the deck first
         int over = p.HandCardList.Count + draw.Count - HandLimit;
         for (int i = 0; over > 0 && i < p.HandCardList.Count; )
         {
@@ -165,7 +156,7 @@ public static class ShadowReconciler
 
     public struct Target { public int idx; public bool onActorSide; }
 
-    // targetList after normalization (self-side) or oppoTargetList as sent (peer side); isSelf/vid is actor-relative
+    // NormalizeSelfTargetList renamed the self side. isSelf and vid are relative to the actor
     static List<Target> Targets(Dictionary<string, object> body, bool isPlayer)
     {
         var list = new List<Target>();

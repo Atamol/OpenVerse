@@ -6,8 +6,6 @@ using Wizard.Battle.UI;
 using Wizard.Battle.View.Vfx;
 using Wizard.BattleMgr;
 
-// the battle ctor leaves every UI reference null and the scene fills them later, so headlessly they only need to exist
-// and do nothing
 public class HeadlessTurnPanelControl : ITurnPanelControl
 {
     public GameObject GameObject => null;
@@ -45,41 +43,34 @@ public class HeadlessDetailPanelControl : IDetailPanelControl
     public List<NetworkBattleReceiver.ReplayBuffInfoLabel> GetBuffDetailLabel(BattleCardBase c) => new List<NetworkBattleReceiver.ReplayBuffInfoLabel>();
 }
 
-// the opening phase only reaches for the scene (a battle log window, the 3D field intro), so its Update, which hands
-// over to the mulligan phase, is the part that matters
+// The stock Setup only opens the log window and the 3D field intro
 public class HeadlessOpeningPhase : OpeningPhase
 {
     public HeadlessOpeningPhase(BattleManagerBase battleMgr) : base(battleMgr) { }
     public override VfxBase Setup() => NullVfx.GetInstance();
 }
 
-// UIButton.isEnabled toggles a UnityEngine.Collider, and Collider.set_enabled is an InternalCall in the real
-// PhysicsModule. The JIT refuses to compile any method resolving such a call, so the whole property throws
-// SecurityException before a single branch runs (a Collider or not makes no difference), and overriding it is the only
-// way past. nothing headless reads the value back
+// Collider.set_enabled is an InternalCall, and the JIT refuses a method that resolves one, so the stock property throws
+// SecurityException before a branch runs
 public class HeadlessMenuButton : Wizard.WizardUIButton
 {
     public override bool isEnabled { get => true; set { } }
 }
 
-// Teardown runs when the battle hands over to the result screen, and every line of it before FinishBattle is a scene
-// reference (menu button, turn-end button, log window, class info UI, status panels, battery). Setup already works, so
-// it is left alone
+// Every line of the stock Teardown before FinishBattle is a scene reference
 public class HeadlessMainPhase : MainPhase
 {
     public HeadlessMainPhase(BattleManagerBase m, Wizard.Battle.UI.BattleLogManager l) : base(m, l) { }
 
     public override VfxBase Teardown()
     {
-        // FinishBattle is shutdown bookkeeping (clear the quest's special-battle info, stop the AI coroutine), neither
-        // of which exists headlessly, and a throw here would block the verdict that follows
+        // FinishBattle is only shutdown bookkeeping, and a throw here would block the verdict
         try { _battleManager.FinishBattle(); } catch { }
         return NullVfx.GetInstance();
     }
 }
 
-// the real result phase is the result screen itself (win/lose banner, camera, BGM); the only thing on it the engine's
-// bookkeeping cares about is OnSetupEnd, which BattleManagerBase hooks to fire OnWin
+// BattleManagerBase fires OnWin off OnSetupEnd, the one thing the engine needs from the result screen
 public class HeadlessResultPhase : IResultPhase
 {
     public event Action OnSetupEnd;
@@ -99,8 +90,7 @@ public class HeadlessPhaseCreator : SingleBattlePhaseCreator
 
 public class HeadlessContentsCreator : StandardBattleMgrContentsCreator
 {
-    // StandardBattleMgrContentsCreator seeds itself with new Random().Next(), which BattleManagerBase hands to
-    // _stableRandom. A server must be able to replay a battle and a harness to report a number twice, so pin the seed
+    // The base takes its seed from new Random().Next(), and it ends up in _stableRandom
     public HeadlessContentsCreator(int seed) : base(new Wizard.Battle.Recovery.NullRecoveryRecordManager(), new Wizard.Battle.Replay.NullReplayRecordManager())
     {
         typeof(StandardBattleMgrContentsCreator).GetProperty("RecoveryManager").SetValue(this, new HeadlessRecoveryManager());

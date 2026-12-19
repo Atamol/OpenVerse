@@ -4,8 +4,6 @@ using OpenVerse.Engine;
 
 namespace OpenVerse.Tests;
 
-// A room plays many battles in one server process, and everything the shadow keeps between them is a battle answered
-// off the previous one's board. these skip when the engine is absent, like the rest of the Engine collection
 [Collection("Engine")]
 public class ShadowLifetimeTests
 {
@@ -14,8 +12,7 @@ public class ShadowLifetimeTests
     static int[] Deck() =>
         Enumerable.Range(0, 40).Select(i => new[] { 100011010, 900011080, 100011020, 100011030 }[i % 4]).ToArray();
 
-    // The host now lives in its own load context, so loading it again by path would hand back a different copy with its
-    // own statics. go through the one the bridge actually uses. The host's helpers sit in the global namespace
+    // The host lives in its own load context, so loading it by path would give another copy with its own statics
     static Type Reconciler()
     {
         var host = (Type?)typeof(ShadowMirror).GetField("_host", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(ShadowBridge.Primary)
@@ -34,11 +31,11 @@ public class ShadowLifetimeTests
             JsonNode.Parse("""{"type":30,"playIdx":1,"isSelf":1,"orderList":[{"move":{"idx":[1],"isSelf":1,"from":10,"to":30}}]}""")!.AsObject(),
             isPlayer, _ => { });
 
-    // The census of wire-named indices used to survive Close, so from battle 2 on the reconciler refused evictions the
-    // new battle needed. six games in a row is a normal evening
+    // A census left over from the last battle makes the reconciler refuse evictions this one needs
     [Fact]
     public void TheIndexCensusDoesNotSurviveIntoTheNextBattle()
     {
+        using var legacy = LegacyEngine.Pin();
         if (Csv() is not { } csv) return;
         Assert.True(ShadowBridge.Init(csv), ShadowBridge.Failure);
         var rec = Reconciler();
@@ -61,8 +58,6 @@ public class ShadowLifetimeTests
         Assert.True(ShadowBridge.WaitIdle());
     }
 
-    // Begin used to return early on a live handle, before Create, so the guard that would have logged it never ran and
-    // the next battle silently kept playing on the previous board
     [Fact]
     public void ABattleLeftOpenIsEvictedAndSaidSoOutLoud()
     {

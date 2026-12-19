@@ -3,8 +3,7 @@ using OpenVerse.Battle;
 
 namespace OpenVerse.Tests;
 
-// A Deck->Field uList entry is a direct summon. without a cardId the peer leaves the slot a placeholder and the summon
-// never happens. Deck->Hand is a draw and must stay hidden
+// Without a cardId the peer leaves the slot a placeholder and the summon never happens
 public class SummonRevealTests
 {
     static JsonObject Reveal(string json, Dictionary<int, int> ledger)
@@ -14,7 +13,6 @@ public class SummonRevealTests
         return body;
     }
 
-    // the exact uList captured from the match where the direct summon did not appear on the peer
     const string Captured = """
         {"uList":[{"idxList":[2],"from":0,"to":20,"isSelf":1,"skill":"2|55|0"},
                   {"idxList":[28],"from":0,"to":20,"isSelf":1,"skill":"28|59|0"}]}
@@ -39,7 +37,6 @@ public class SummonRevealTests
         Assert.Equal("28|59|0", e["skill"]!.GetValue<string>());
     }
 
-    // a draw must never be revealed: that is the opponent's hidden hand
     [Fact]
     public void DeckToHandIsNeverRevealed()
     {
@@ -47,7 +44,7 @@ public class SummonRevealTests
         Assert.Null(body["uList"]!.AsArray()[0]!["cardId"]);
     }
 
-    // isSelf=0 is the peer's own card: stamping the ledger id there would corrupt the wrong index space
+    // With isSelf 0 the index is the peer's own, so the ledger would give the wrong card
     [Fact]
     public void PeerOwnedEntriesAreSkipped()
     {
@@ -62,9 +59,7 @@ public class SummonRevealTests
         Assert.Equal(999, body["uList"]!.AsArray()[0]!["cardId"]!.GetValue<int>());
     }
 
-    // The sender merges records whose fields all match, and its gate compares cardId - which is 0 on all of these - so
-    // two different cards collapse into one entry. splitting is the inverse of that merge.
-    // this is the exact entry captured live where two followers came out of the deck and only one could be named
+    // The sender merges records whose fields all match, and cardId is 0 on all of these, so two cards become one entry
     [Fact]
     public void MixedIdEntryIsSplitOnePerCard()
     {
@@ -77,7 +72,7 @@ public class SummonRevealTests
         Assert.Equal(121134010, ul[1]!["cardId"]!.GetValue<int>());
     }
 
-    // every non-positional field is broadcast to each index by the receiver, so the split must carry them verbatim
+    // The receiver applies every non-positional field to each index
     [Fact]
     public void SplitEntriesKeepTheirOtherFields()
     {
@@ -92,17 +87,46 @@ public class SummonRevealTests
         }
     }
 
-    // randomTargetIdx is read positionally against idxList, so slicing it is not safe: decline instead
+    // randomTargetIdx is read by position against idxList
     [Fact]
-    public void MixedIdWithRandomTargetIdxIsDeclined()
+    public void MixedIdWithRandomTargetIdxIsSliced()
     {
         var ledger = new Dictionary<int, int> { [14] = 130141030, [2] = 121134010 };
         var ul = Reveal("""{"uList":[{"idxList":[14,2],"from":0,"to":20,"isSelf":1,"randomTargetIdx":[3,4]}]}""", ledger)["uList"]!.AsArray();
-        Assert.Single(ul);
-        Assert.Null(ul[0]!["cardId"]);
+        Assert.Equal(2, ul.Count);
+        Assert.Equal("[14]", ul[0]!["idxList"]!.ToJsonString());
+        Assert.Equal(130141030, ul[0]!["cardId"]!.GetValue<int>());
+        Assert.Equal("[3]", ul[0]!["randomTargetIdx"]!.ToJsonString());
+        Assert.Equal("[2]", ul[1]!["idxList"]!.ToJsonString());
+        Assert.Equal(121134010, ul[1]!["cardId"]!.GetValue<int>());
+        Assert.Equal("[4]", ul[1]!["randomTargetIdx"]!.ToJsonString());
     }
 
-    // an unresolved index (the -99 shortage sentinel included) must not be half-revealed
+    [Fact]
+    public void MagnoliasTwoFilterSummonIsSliced()
+    {
+        var ledger = new Dictionary<int, int> { [7] = 111211030, [6] = 100211010 };
+        var ul = Reveal("""
+            {"playIdx":24,"type":20,
+             "uList":[{"idxList":[7,6],"from":0,"to":20,"isSelf":1,"skill":"24|30|0","randomTargetIdx":[0,1]}]}
+            """, ledger)["uList"]!.AsArray();
+        Assert.Equal(2, ul.Count);
+        Assert.Equal((7, 111211030, "[0]"), (ul[0]!["idxList"]![0]!.GetValue<int>(), ul[0]!["cardId"]!.GetValue<int>(), ul[0]!["randomTargetIdx"]!.ToJsonString()));
+        Assert.Equal((6, 100211010, "[1]"), (ul[1]!["idxList"]![0]!.GetValue<int>(), ul[1]!["cardId"]!.GetValue<int>(), ul[1]!["randomTargetIdx"]!.ToJsonString()));
+        Assert.All(ul, e => Assert.Equal("24|30|0", e!["skill"]!.GetValue<string>()));
+    }
+
+    // A position past the end reads as -1 on the receiver, the same as no key at all
+    [Fact]
+    public void AShortRandomTargetIdxLeavesTheRestWithout()
+    {
+        var ledger = new Dictionary<int, int> { [14] = 130141030, [2] = 121134010 };
+        var ul = Reveal("""{"uList":[{"idxList":[14,2],"from":0,"to":20,"isSelf":1,"randomTargetIdx":[3]}]}""", ledger)["uList"]!.AsArray();
+        Assert.Equal("[3]", ul[0]!["randomTargetIdx"]!.ToJsonString());
+        Assert.Null(ul[1]!["randomTargetIdx"]);
+    }
+
+    // -99 is the shortage sentinel
     [Fact]
     public void MixedIdWithAnUnknownIndexIsDeclined()
     {
@@ -112,7 +136,7 @@ public class SummonRevealTests
         Assert.Null(ul[0]!["cardId"]);
     }
 
-    // unrelated entries must keep their position, since the first one's cardId is latched for accelerate
+    // The first entry's cardId is latched for accelerate, so the order has to hold
     [Fact]
     public void OtherEntriesKeepTheirOrderAroundASplit()
     {
@@ -142,10 +166,8 @@ public class SummonRevealTests
         Assert.Null(Reveal("""{"playIdx":3}""", Ledger)["uList"]);
     }
 
-    // arriving on the field is what makes a card public, so the source zone is irrelevant: reanimate (cemetery),
-    // return-from-banish and reservation all hit the same unnamed-card problem the deck summon did
     [Theory]
-    [InlineData(30)]  // Cemetery -> reanimate
+    [InlineData(30)]  // Cemetery
     [InlineData(40)]  // Banish
     [InlineData(80)]  // Reservation
     public void AnyHiddenZoneArrivingOnTheFieldIsRevealed(int from)
@@ -154,26 +176,38 @@ public class SummonRevealTests
         Assert.Equal(113131030, body["uList"]!.AsArray()[0]!["cardId"]!.GetValue<int>());
     }
 
-    // a play out of hand already carries its identity in the knownList InjectKnownCard synthesizes, so the busiest
-    // path stays untouched
+    // InjectKnownCard already names a card played out of hand
     [Fact]
     public void HandToFieldIsLeftToTheNormalPlayPath()
     {
-        var body = Reveal("""{"uList":[{"idxList":[2],"from":10,"to":20,"isSelf":1}]}""", Ledger);
+        var body = Reveal("""{"playIdx":2,"uList":[{"idxList":[2],"from":10,"to":20,"isSelf":1}]}""", Ledger);
         Assert.Null(body["uList"]!.AsArray()[0]!["cardId"]);
     }
 
-    // the destination decides privacy: a card going back to hand from anywhere is hidden again
+    // No play names this one, so the peer would summon a dummy
+    [Fact]
+    public void AnEffectSummonFromHandIsRevealed()
+    {
+        var body = Reveal("""{"uList":[{"idxList":[2],"from":10,"to":20,"isSelf":1}]}""", Ledger);
+        Assert.Equal(113131030, body["uList"]!.AsArray()[0]!["cardId"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void AnotherCardOutOfHandDuringAPlayIsRevealed()
+    {
+        var body = Reveal("""{"playIdx":9,"uList":[{"idxList":[2],"from":10,"to":20,"isSelf":1}]}""", Ledger);
+        Assert.Equal(113131030, body["uList"]!.AsArray()[0]!["cardId"]!.GetValue<int>());
+    }
+
     [Theory]
-    [InlineData(30)]  // Cemetery -> Hand
-    [InlineData(40)]  // Banish -> Hand
+    [InlineData(30)]  // Cemetery
+    [InlineData(40)]  // Banish
     public void ArrivingInHandIsNeverRevealed(int from)
     {
         var body = Reveal($$"""{"uList":[{"idxList":[2],"from":{{from}},"to":10,"isSelf":1}]}""", Ledger);
         Assert.Null(body["uList"]!.AsArray()[0]!["cardId"]);
     }
 
-    // an entry with no from at all is not proof of a public source, so it keeps the safe decline
     [Fact]
     public void MissingFromIsDeclined()
     {
@@ -181,8 +215,6 @@ public class SummonRevealTests
         Assert.Null(body["uList"]!.AsArray()[0]!["cardId"]);
     }
 
-    // 葬送: hand -> cemetery. The graveyard is open to both players, so the card has to be named. unnamed, the peer
-    // built the entry off its own forty-dummy deck and showed a Goblin
     [Fact]
     public void EntombingFromHandIsRevealed()
     {
@@ -190,7 +222,6 @@ public class SummonRevealTests
         Assert.Equal(113131030, body["uList"]!.AsArray()[0]!["cardId"]!.GetValue<int>());
     }
 
-    // and the knock-on: a cemetery that was filled unnamed cannot be reanimated by name later either
     [Fact]
     public void ReanimatingOutOfTheCemeteryIsRevealed()
     {
@@ -205,15 +236,13 @@ public class SummonRevealTests
         Assert.Equal(113131030, body["uList"]!.AsArray()[0]!["cardId"]!.GetValue<int>());
     }
 
-    // the play route still belongs to InjectKnownCard: naming it here too would put the same card in two channels
     [Fact]
     public void AHandPlayOntoTheFieldIsStillLeftAlone()
     {
-        var body = Reveal("""{"uList":[{"idxList":[2],"from":10,"to":20,"isSelf":1}]}""", Ledger);
+        var body = Reveal("""{"playIdx":2,"type":30,"uList":[{"idxList":[2],"from":10,"to":20,"isSelf":1}]}""", Ledger);
         Assert.Null(body["uList"]!.AsArray()[0]!["cardId"]);
     }
 
-    // a destination nobody can look at stays hidden whatever the source
     [Theory]
     [InlineData(0)]   // Deck
     [InlineData(50)]  // None
@@ -224,7 +253,6 @@ public class SummonRevealTests
         Assert.Null(body["uList"]!.AsArray()[0]!["cardId"]);
     }
 
-    // a card mounted on or merged into a board unit is standing in plain sight, so it is named like any other arrival
     [Theory]
     [InlineData(70)]  // Riding
     [InlineData(90)]  // Unite
@@ -232,6 +260,52 @@ public class SummonRevealTests
     {
         var body = Reveal($$"""{"uList":[{"idxList":[2],"from":10,"to":{{to}},"isSelf":1}]}""", Ledger);
         Assert.Equal(113131030, body["uList"]!.AsArray()[0]!["cardId"]!.GetValue<int>());
+    }
+
+    static JsonArray Stated(string json, Dictionary<int, int> ledger, Dictionary<int, int> addLife)
+    {
+        var body = JsonNode.Parse(json)!.AsObject();
+        BattleHub.InjectSummonedCardIds(body, ix => ledger.GetValueOrDefault(ix), state: (ix, id, _, entry) =>
+        {
+            if (addLife.TryGetValue(ix, out var life)) entry["addLife"] = life;
+        });
+        return body["uList"]!.AsArray();
+    }
+
+    // The receiver applies one set of stats per row
+    [Fact]
+    public void TwoCopiesWithDifferentDeckBuffsAreSplit()
+    {
+        var ul = Stated("""{"uList":[{"idxList":[2,28],"from":0,"to":20,"isSelf":1,"skill":"9|129|0","randomTargetIdx":[0,1]}]}""",
+            Ledger, new() { [2] = 2 });
+        Assert.Equal(2, ul.Count);
+        Assert.Equal(("[2]", 2, "[0]"), (ul[0]!["idxList"]!.ToJsonString(), ul[0]!["addLife"]!.GetValue<int>(), ul[0]!["randomTargetIdx"]!.ToJsonString()));
+        Assert.Equal(("[28]", "[1]"), (ul[1]!["idxList"]!.ToJsonString(), ul[1]!["randomTargetIdx"]!.ToJsonString()));
+        Assert.Null(ul[1]!["addLife"]);
+        Assert.All(ul, e => Assert.Equal(113131030, e!["cardId"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public void TwoCopiesWithTheSameDeckBuffsStayOneRow()
+    {
+        var ul = Stated("""{"uList":[{"idxList":[2,28],"from":0,"to":20,"isSelf":1,"skill":"9|129|0"}]}""",
+            Ledger, new() { [2] = 2, [28] = 2 });
+        var e = Assert.Single(ul)!;
+        Assert.Equal("[2,28]", e["idxList"]!.ToJsonString());
+        Assert.Equal((113131030, 2), (e["cardId"]!.GetValue<int>(), e["addLife"]!.GetValue<int>()));
+    }
+
+    // A card from anywhere but the deck or hand comes onto the field as a new one
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(10, true)]
+    [InlineData(30, false)]
+    [InlineData(40, false)]
+    public void OnlyACardOutOfTheDeckOrHandIsStated(int from, bool stated)
+    {
+        var ul = Stated($$"""{"uList":[{"idxList":[2],"from":{{from}},"to":20,"isSelf":1}]}""", Ledger, new() { [2] = 2 });
+        Assert.Equal(stated, ul[0]!["addLife"] is not null);
+        Assert.Equal(113131030, ul[0]!["cardId"]!.GetValue<int>());
     }
 
     static List<string> Declines(string json, Dictionary<int, int> ledger)
@@ -243,15 +317,13 @@ public class SummonRevealTests
         return said;
     }
 
-    // the point of the whole exercise: a zone this does not handle yet has to announce itself, not wait for a player to
-    // notice a Goblin. 60 is FusionIngredient, which is deliberately still undecided
+    // 60 is FusionIngredient, which is declined for now
     [Fact]
     public void AnUnhandledDestinationSaysSo()
     {
         Assert.Single(Declines("""{"uList":[{"idxList":[2],"from":20,"to":60,"isSelf":1}]}""", Ledger));
     }
 
-    // an arrival the peer can see but the relay could not name is the case that actually shows a Goblin
     [Fact]
     public void AnUnnamedPublicArrivalSaysSo()
     {
@@ -260,11 +332,10 @@ public class SummonRevealTests
         Assert.Contains("77", said[0]);
     }
 
-    // the routes that work must stay quiet, or the log stops meaning anything
     [Theory]
-    [InlineData(10, 20)]   // the hand play InjectKnownCard owns
+    [InlineData(10, 20)]   // a summon out of hand
     [InlineData(0, 10)]    // a draw
-    [InlineData(0, 20)]    // a direct summon, which is named
+    [InlineData(0, 20)]    // a direct summon
     public void TheRoutesThatWorkStayQuiet(int from, int to)
     {
         Assert.Empty(Declines($$"""{"uList":[{"idxList":[2],"from":{{from}},"to":{{to}},"isSelf":1}]}""", Ledger));

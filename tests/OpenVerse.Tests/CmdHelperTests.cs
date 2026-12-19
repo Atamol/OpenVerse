@@ -4,9 +4,7 @@ namespace OpenVerse.Tests;
 
 public class CmdHelperTests
 {
-    // CmdHelper's registry is static and process-wide (it mirrors how a real tool registers once at startup),
-    // so every fact below uses its own enum member and its own command string - none are shared across facts,
-    // even within this file - to avoid tripping RegisterArg's duplicate-flag check against another test
+    // CmdHelper's registry is static and rejects a duplicate flag, so each test needs a key and a flag of its own
     enum Key
     {
         ReadArgRoundTrip, MissingFlagIsNull, TrailingFlagWithNoValueIsNull, LastTokenOverallIsNull,
@@ -28,8 +26,6 @@ public class CmdHelperTests
         Assert.Null(CmdHelper.ReadArg(["--something-else", "bar"], Key.MissingFlagIsNull));
     }
 
-    // the case this file was specifically asked to cover: "--foo bar" is the registered shape, but the caller
-    // only passed "--foo" with nothing after it - ReadArg must return null, not throw and not read past the end
     [Fact]
     public void FlagPresentWithNoTrailingValueReturnsNull()
     {
@@ -37,7 +33,6 @@ public class CmdHelperTests
         Assert.Null(CmdHelper.ReadArg(["--trailingflagwithnovalueisnull"], Key.TrailingFlagWithNoValueIsNull));
     }
 
-    // same case, but the flag is not the only token - it is simply the last one, so there is still no "next" token
     [Fact]
     public void FlagAsTheLastOfSeveralTokensStillReturnsNull()
     {
@@ -79,7 +74,6 @@ public class CmdHelperTests
         Assert.Throws<ArgumentException>(() => new CommandExplanation("no commands given"));
     }
 
-    // a boolean switch (TakesValue = false, ex: --help) has no value to read - HasFlag checks presence only
     [Fact]
     public void HasFlagTrueWhenPresentWithNoValue()
     {
@@ -94,7 +88,6 @@ public class CmdHelperTests
         Assert.False(CmdHelper.HasFlag(["--something-else"], Key.HasFlagAbsent));
     }
 
-    // HasFlag is not limited to TakesValue = false args - it only ever checks presence, regardless of the flag
     [Fact]
     public void HasFlagWorksRegardlessOfTakesValue()
     {

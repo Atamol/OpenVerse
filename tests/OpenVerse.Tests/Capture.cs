@@ -3,22 +3,19 @@ using OpenVerse.Engine;
 
 namespace OpenVerse.Tests;
 
-// assets/battle_capture.tsv is a real match between two real clients, recorded as this server relayed it: session id,
-// uri, body JSON per row. Board data only, no account fields
 static class Capture
 {
     public const string SelfSession = "8ec5668bd6ed";
     public const int DeckSize = 40;
 
-    // what the relay put on the wire for a card it could not name AT THE TIME THIS WAS RECORDED. The live placeholder
-    // is MirrorPair.Dummy now, but the bytes on disk still carry the old value, so reading the capture needs this one
+    // The capture is older than MirrorPair.Dummy, so its unnamed cards still carry this id
     public const int WireFiller = 100111010;
 
     public sealed record Row(int Line, string To, string Uri, JsonObject Body)
     {
         public bool Relayed => Uri is "TurnStart" or "PlayActions" or "TurnEndActions" or "TurnEnd" or "TurnEndFinal"
                                   or "SelectSkill" or "SelectObject";
-        // a relayed message is authored by the peer of whoever it was sent to
+        // A relayed message comes from the peer of whoever it went to
         public bool IsPlayer => (Relayed ? (To == SelfSession ? "peer" : SelfSession) : To) == SelfSession;
     }
 
@@ -42,7 +39,6 @@ static class Capture
 
     public static int Int(JsonNode? n) => n is JsonValue v && v.TryGetValue<int>(out var i) ? i : 0;
 
-    // the wire never lists a deck, so recover idx -> cardId from every reveal the capture carries and fill the rest
     public static (int[] self, int[] oppo) Decks(List<Row> rows)
     {
         Dictionary<int, int> self = new(), oppo = new();
@@ -55,7 +51,7 @@ static class Capture
 
         foreach (var r in rows)
         {
-            // Deal / Swap / Ready are replies to the recipient, so isSelf 1 is the recipient's own card
+            // Deal, Swap and Ready answer the recipient, so isSelf 1 is the recipient's own card
             var owner = r.To == SelfSession ? self : oppo;
             if (r.Body["cards"] is JsonArray cards)
                 foreach (var c in cards.OfType<JsonObject>())
@@ -70,15 +66,13 @@ static class Capture
                         Put(side, Int(idxs[0]), Int(e["cardId"]));
         }
 
-        // a slot the capture never revealed gets the dummy rather than the old wire filler: that filler is Water Fairy,
-        // and forty Last Words the client never had is exactly the drift this rig exists to measure
+        // Not WireFiller, which is ウォーターフェアリー and would bring a Last Words the client never had
         static int[] Build(Dictionary<int, int> known) =>
             [.. Enumerable.Range(1, DeckSize).Select(i => known.GetValueOrDefault(i, MirrorPair.Dummy))];
 
         return (Build(self), Build(oppo));
     }
 
-    // Deal names an idx per position, Swap replaces the redrawn ones
     public static (int[] self, int[] oppo) Hands(List<Row> rows)
     {
         int[] self = [1, 2, 3], oppo = [1, 2, 3];

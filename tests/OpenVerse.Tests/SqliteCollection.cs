@@ -1,5 +1,5 @@
 namespace OpenVerse.Tests;
 
-// SqliteConnection.ClearAllPools() (these classes' Dispose) is process-global, so serialize the sqlite tests
+// SqliteConnection.ClearAllPools() in their Dispose is process-wide, so these tests cannot run in parallel
 [CollectionDefinition("Sqlite", DisableParallelization = true)]
 public class SqliteCollection { }

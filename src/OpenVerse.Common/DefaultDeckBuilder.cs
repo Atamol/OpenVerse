@@ -2,7 +2,6 @@ using System.Text.Json;
 
 namespace OpenVerse.Common;
 
-// generate a starter per class with real card_ids, for the client's default_deck_list fallback
 public static class DefaultDeckBuilder
 {
     static readonly Dictionary<int, string> ClanName = new()

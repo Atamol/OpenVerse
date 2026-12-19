@@ -4,7 +4,7 @@ namespace OpenVerse.Tests;
 
 static class TestEnvironment
 {
-    // booting the API indexes the bundle cache, so point it somewhere empty or the fixtures hash tens of GB
+    // Booting the API indexes the bundle cache, so point it somewhere empty or the fixtures hash tens of GB
     [ModuleInitializer]
     internal static void Init()
     {

@@ -3,16 +3,15 @@ using System.Text;
 
 namespace OpenVerse.Common;
 
-// cardId -> base_card_id. alt-art ids (prefix 701-722) are granted unconditionally and map back to their base, so two
-// art variants of one card are the SAME card for a highlander check even though their cardIds differ. no arithmetic
-// rule works across builds (the real master's foils are id+1, the reconstruction's are id*10), so it must be a table
+// Two arts of one card count as the same card for a highlander check. Foil ids differ between master builds (id+1 or
+// id*10), so no arithmetic replaces the table
 public static class BaseCardIdMap
 {
     const int CardIdCol = 0;
     const int BaseCardIdCol = 63;
 
-    // only the real master. The reconstruction fallback invents its own foil convention, and a map that disagreed with
-    // the deck ids the API resolved would inject a wrong highlander bit - worse than not injecting. absent -> empty
+    // Only the real master. The reconstruction makes up its own foil ids, and a map that disagrees with the deck would
+    // set a wrong highlander bit
     public static Dictionary<int, int> Load(string dataDir)
     {
         var map = new Dictionary<int, int>();
@@ -43,8 +42,7 @@ public static class BaseCardIdMap
         return map;
     }
 
-    // the voice-cue columns are quoted and contain commas, and base_card_id sits after them, so a plain Split(',')
-    // lands on the wrong field (row 930844060 yields "SHURIKEN" instead of the id)
+    // The voice columns are quoted and hold commas, and base_card_id comes after them
     internal static List<string> SplitCsv(string line)
     {
         var fields = new List<string>();

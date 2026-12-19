@@ -6,13 +6,13 @@ namespace OpenVerse.Api;
 
 public sealed class DeckCodeHandler
 {
-    const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no I/L/O/0/1
+    const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no look-alikes
 
     readonly DeckCodeStore _store;
 
     public DeckCodeHandler(DeckCodeStore store) => _store = store;
 
-    // game_api prefix keeps this off the server's own deck/* routes
+    // The game_api prefix keeps this off the server's own deck/* routes
     public static bool CanHandle(string path) =>
         path.Contains("game_api", StringComparison.OrdinalIgnoreCase)
         && (path.EndsWith("/deck", StringComparison.OrdinalIgnoreCase)

@@ -3,8 +3,6 @@ using OpenVerse.Battle;
 
 namespace OpenVerse.Tests;
 
-// playerParam entries taken from real captured traffic. these are the values that make vengeance/overflow decidable,
-// and the relay had been dropping them
 public class VitalsTests
 {
     static BattleHub.Vitals Apply(params string[] entries)
@@ -32,7 +30,7 @@ public class VitalsTests
         return v;
     }
 
-    // magnitudes: the sender takes Math.Abs, so the key is what carries the sign
+    // The sender takes Math.Abs, so the key carries the sign
     [Fact]
     public void DamageAndHealMoveLifeOppositeWays()
     {
@@ -41,7 +39,6 @@ public class VitalsTests
         Assert.Equal(15, Apply("""{"isSelf":0,"damage":3}""", """{"isSelf":0,"damage":2}""").Life);
     }
 
-    // maxPP is absolute, not a delta - this is the ramp value overflow reads
     [Fact]
     public void MaxPpIsAbsolute()
     {
@@ -55,7 +52,6 @@ public class VitalsTests
         Assert.Equal(1, v.Pp);
     }
 
-    // set anchors life absolutely, so a later damage is relative to it and not to the starting 20
     [Fact]
     public void SetAnchorsLifeAbsolutely()
     {
@@ -68,7 +64,6 @@ public class VitalsTests
         Assert.Equal(6, Apply("""{"isSelf":1,"cemetery":3}""", """{"isSelf":1,"cemetery":6}""").Cemetery);
     }
 
-    // the whole point: is this deck in vengeance range (life <= 10)?
     [Fact]
     public void TracksLifeIntoVengeanceRange()
     {

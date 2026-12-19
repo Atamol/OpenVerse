@@ -2,9 +2,8 @@ using Microsoft.Data.Sqlite;
 
 namespace OpenVerse.Common;
 
-// Per-user switch for the Unlimited relaxations the guild button flips. The client reads the card master and
-// load/index once at login, so `served` holds what the running session got: while it disagrees with is_on the
-// client is on stale rules and has to go back to the title
+// The client reads the card master and load/index only at login. served is what the running session got, so while it
+// differs from is_on the client has to go back to the title
 public sealed class UnlockStore
 {
     readonly string _connString;
@@ -21,7 +20,7 @@ public sealed class UnlockStore
                 served INTEGER NOT NULL DEFAULT 0
             )
             """);
-        // CREATE IF NOT EXISTS leaves a db that predates this column alone
+        // CREATE IF NOT EXISTS adds no column to an older db
         try { Exec(c, "ALTER TABLE unlocks ADD COLUMN served INTEGER NOT NULL DEFAULT 0"); }
         catch (SqliteException) { }
     }
@@ -69,7 +68,6 @@ public sealed class UnlockStore
             ("$u", userKey), ("$v", on ? 1 : 0));
     }
 
-    // called when load/index goes out: from here on the client is running on this value
     public void MarkServed(string userKey)
     {
         using var c = Open();

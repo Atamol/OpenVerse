@@ -1,7 +1,6 @@
 namespace OpenVerse.Common;
 
-// Root is what a person edits or keeps, Server is what the build produces and what the server exes read relative to
-// themselves
+// Root holds what a person edits or keeps, Server what the build produces
 public static class Layout
 {
     public static string Root { get; }
@@ -11,15 +10,14 @@ public static class Layout
     {
         var here = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         Server = FindServer(here);
-        // The next build deletes the staging copy, so user files and logs go up beside the repo. The build-release.ps1
-        // marker keeps that from firing outside the repo
+        // The next build deletes the staging copy, so user files go up to the checkout, which has build-release.ps1
         var up = Directory.GetParent(here)?.FullName;
         Root = up is not null && File.Exists(Path.Combine(up, "build-release.ps1")) ? up : here;
     }
 
     static string FindServer(string here)
     {
-        // nearest first: the staging copy has both server/ and release/server, and must find its own
+        // The staging copy has both server/ and release/server, and has to find its own
         foreach (var candidate in new[]
                  {
                      Path.Combine(here, "server"),

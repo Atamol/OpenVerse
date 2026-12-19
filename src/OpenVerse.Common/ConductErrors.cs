@@ -2,9 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace OpenVerse.Common;
 
-// OperateReceiveChecker.IsOperateReceive is the client's own check of a received message against its board, and on
-// failure it installs NullOperationCollection and writes ConductError. The client ships that to add_client_log, so the
-// relay can read Cygames' desync verdict directly
+// The client logs ConductError when its OperateReceiveChecker refuses a message, and ships the log to add_client_log
 public sealed record ConductError(string BattleId, string ViewerId, string Reason, int CardId, int Idx)
 {
     public override string ToString() =>
@@ -19,7 +17,7 @@ public static partial class ClientLog
     [GeneratedRegex(@"CardID(?<card>\d+)Idx(?<idx>\d+)")]
     private static partial Regex Card();
 
-    // an IsOperateReceive line names the reason and lands right before the ConductError it caused
+    // An IsOperateReceive line names the reason and comes right before the ConductError it caused
     public static List<ConductError> Read(string log)
     {
         var found = new List<ConductError>();

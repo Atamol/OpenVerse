@@ -2,12 +2,10 @@ using Microsoft.Win32;
 
 namespace OpenVerse.Common;
 
-// The player name the game shows. The pre-service-end name is NOT recoverable: it lived on Cygames' servers and the
-// client only ever read it back from load/index (LoadDetail.cs:146), never persisting it. so: username.txt if the user
-// set one, else their Steam persona name, else null (caller falls back to a generated player_xxxxxx)
+// The name from the official service is gone for good, since the client only read it off load/index and never saved it
 public static class NameResolver
 {
-    // name.txt is what this was called before, and someone who already filled one in should not silently lose their name
+    // name.txt still works, or an install that has one would lose its name
     public static readonly string[] Files = ["username.txt", "name.txt"];
 
     public static string? Resolve(string baseDir) => FromFile(baseDir) ?? FromSteam();
@@ -45,8 +43,7 @@ public static class NameResolver
         return null;
     }
 
-    // loginusers.vdf nests one block per account. The one flagged MostRecent is who Steam will launch the game as.
-    // fall back to the first persona so a single-account install still resolves
+    // Each loginusers.vdf block is an account, and Steam launches the game as the one flagged MostRecent
     static string? MostRecentPersona(string[] lines)
     {
         string? persona = null, first = null;
@@ -55,12 +52,12 @@ public static class NameResolver
             var v = Value(line, "PersonaName");
             if (v is not null) { persona = v; first ??= v; }
             else if (Value(line, "MostRecent") == "1" && persona is not null) return persona;
-            else if (line.Trim() == "}") persona = null;  // block ended without MostRecent
+            else if (line.Trim() == "}") persona = null;
         }
         return first;
     }
 
-    // a vdf line is  "Key"<tabs>"Value"
+    // A vdf line is "Key"<tabs>"Value"
     static string? Value(string line, string key)
     {
         var t = line.Trim();

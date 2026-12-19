@@ -2,13 +2,12 @@ using System.Text.Json.Nodes;
 
 namespace OpenVerse.Engine;
 
-// two engines per battle, one per client's viewpoint. One cannot do it: _stableRandomOnlySelf is per client, a
-// receiver's spin needs that receiver's own draw count, and OperateReceiveChecker hardcodes BattleEnemy.
-// GetSpinCount returning {vid, value} is the original server saying the same thing
+// one engine per client, since _stableRandomOnlySelf is per client, a receiver's spin needs its own draw count, and
+// OperateReceiveChecker hardcodes BattleEnemy
 public sealed class MirrorPair : IDisposable
 {
-    // NetworkUserInfoData.DUMMY_CARD_ID, what the client fabricates for an opponent deck it was never told. it has to
-    // be this exact id: the old 100111010 is Water Fairy, whose Last Word fired in the shadow and never on the client
+    // NetworkUserInfoData.DUMMY_CARD_ID, what the client makes up for a deck it was never told. A card with a Last
+    // Word, like 100111010, would fire it here and never on the client
     public const int Dummy = 100011010;
     public const int DeckSize = 40;
 
@@ -32,27 +31,48 @@ public sealed class MirrorPair : IDisposable
 
     static int[] Dummies() => Enumerable.Repeat(Dummy, DeckSize).ToArray();
 
-    public void Begin(int seed, bool aFirst, int[] aDeck, int[] bDeck, int[] aHand, int[] bHand, Action<string> log)
+    public void Begin(int seed, bool aFirst, int[] aDeck, int[] bDeck, int[] aHand, int[] bHand, Action<string> log,
+                      int aIdxSeed = -1, int bIdxSeed = -1,
+                      int aClan = 0, int bClan = 0, int aSubClass = 10, int bSubClass = 10,
+                      int[]? aSwap = null, int[]? bSwap = null)
     {
-        // each side faces dummies, which is the board its client actually has. playerFirst is viewpoint-relative
-        A.Begin(seed, aFirst, aDeck, Dummies(), aHand, bHand, log);
-        B.Begin(seed, !aFirst, bDeck, Dummies(), bHand, aHand, log);
+        // Dummies because that is all its client knows, except the leader from oppoInfo. playerFirst is viewpoint-relative
+        A.Begin(seed, aFirst, aDeck, Dummies(), aHand, bHand, log, aIdxSeed, bIdxSeed, aClan, bClan, aSubClass, bSubClass, aSwap);
+        B.Begin(seed, !aFirst, bDeck, Dummies(), bHand, aHand, log, bIdxSeed, aIdxSeed, bClan, aClan, bSubClass, aSubClass, bSwap);
     }
 
-    // opt-in until this is measured: a board that drives its own play differently is a new way to be wrong
+    // opt-in until measured
     public static bool IntentDriven =>
         Environment.GetEnvironmentVariable("OPENVERSE_ENGINE_INTENT")?.Trim().ToLowerInvariant() is "1" or "true" or "on";
 
-    public void Observe(string uri, JsonObject body, bool fromA, Action<string> log)
+    // Each board plays its own client's messages as sent, and takes the peer's as that client was handed them
+    public static bool TwinDriven =>
+        Environment.GetEnvironmentVariable("OPENVERSE_ENGINE_TWIN")?.Trim().ToLowerInvariant() is not ("0" or "false" or "off");
+
+    public void Observe(string uri, JsonObject body, bool fromA, Action<string> log, JsonObject? asSent = null, JsonObject? delivered = null)
     {
-        // The same message is self to one board and peer to the other. inverting it is what must never be got wrong
         var actor = Actor(fromA);
-        if (!IntentDriven || !DroveOwnPlay(actor, uri, body, log))
+        // A twin actor already played it in ObserveActor
+        if (TwinDriven) { if (asSent is null) actor.Observe(uri, body, isPlayer: true, log); }
+        else if (!IntentDriven || !DroveOwnPlay(actor, uri, body, log))
             actor.Observe(uri, body, isPlayer: true, log);
-        Receiver(fromA).Observe(uri, body, isPlayer: false, log);
+        // The peer board runs the stock receiver, so it needs the exact shape its client was handed
+        Receiver(fromA).Observe(uri, delivered ?? body, isPlayer: false, log);
     }
 
-    // A client never receives its own action, it ran it through OperateMgr, and the two paths do not draw the same way
+    // Waited on so the next question sees the play done. After an unanswered snapshot the questions queue behind it anyway
+    public void ObserveActor(string uri, JsonObject asSent, bool fromA, Action<string> log, bool wait = true)
+    {
+        Actor(fromA).Observe(uri, asSent, isPlayer: true, log);
+        if (wait) Actor(fromA).WaitIdle(10_000);
+    }
+
+    // The turn handoff reaches only the client taking the turn and is never relayed
+    public void ObserveJudge(bool takerIsA, JsonObject body, Action<string> log)
+    {
+        if (TwinDriven) (takerIsA ? A : B).Observe("Judge", body, isPlayer: false, log);
+    }
+
     static bool DroveOwnPlay(ShadowMirror actor, string uri, JsonObject body, Action<string> log)
     {
         if (uri != "PlayActions") return false;
@@ -71,15 +91,14 @@ public sealed class MirrorPair : IDisposable
     public ShadowMirror Actor(bool fromA) => fromA ? A : B;
     public ShadowMirror Receiver(bool fromA) => fromA ? B : A;
 
-    // The same check that writes ConductError on a real client. reporting only: the actor has already committed
-    // locally, so withholding the message would leave it with the card on board and the peer without it forever
+    // Do not withhold a refused message. The actor has already committed, so the peer would lack the card for good
     public bool PeerRefusedLast(bool fromA, out string verdict)
     {
         verdict = "";
         return Ready && Receiver(fromA).TryLastVerdict(out verdict, out var passed) && !passed;
     }
 
-    // spin is forward-only, so a negative delta cannot be expressed and is refused rather than sent
+    // The client's spin only goes forward, so a negative delta cannot be sent
     public bool TrySpin(bool fromA, out int spin)
     {
         spin = 0;
@@ -90,8 +109,30 @@ public sealed class MirrorPair : IDisposable
         return spin >= 0;
     }
 
+    public bool TryConsistency(bool fromA, out string code) => Actor(fromA).TryConsistency(out code);
+
     public bool TryProject(bool fromA, int idx, out JsonObject entry) =>
         Actor(fromA).TryProject(isSelfPlayer: true, idx, out entry);
+
+    public bool TryProjectMany(bool fromA, IEnumerable<int> idxs, out Dictionary<int, JsonObject> entries) =>
+        Actor(fromA).TryProjectMany(isSelfPlayer: true, idxs, out entries);
+
+    public bool TryProjectBeforeTurn(bool fromA, IEnumerable<int> idxs, out Dictionary<int, JsonObject>? entries) =>
+        Actor(fromA).TryProjectBeforeTurn(isSelfPlayer: true, idxs, out entries);
+
+    // then runs on whichever board's worker gets there last. A side that could not be read is null
+    public void ReadCardsLater(Action<PeerCards> then)
+    {
+        var got = new Dictionary<string, string>?[4];
+        var left = 2;
+        void One(int at, Dictionary<string, string>? self, Dictionary<string, string>? enemy)
+        {
+            (got[at], got[at + 1]) = (self, enemy);
+            if (Interlocked.Decrement(ref left) == 0) then(new PeerCards(got[0], got[1], got[2], got[3]));
+        }
+        if (!A.ReadCardsLater((s, e) => One(0, s, e))) One(0, null, null);
+        if (!B.ReadCardsLater((s, e) => One(2, s, e))) One(2, null, null);
+    }
 
     public void End(Action<string, int, string> report)
     {
@@ -103,3 +144,6 @@ public sealed class MirrorPair : IDisposable
 
     public void Dispose() { A.Dispose(); B.Dispose(); }
 }
+
+public sealed record PeerCards(Dictionary<string, string>? ASelf, Dictionary<string, string>? AEnemy,
+                               Dictionary<string, string>? BSelf, Dictionary<string, string>? BEnemy);

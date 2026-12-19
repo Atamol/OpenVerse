@@ -21,7 +21,7 @@ public class SleeveListTests : IDisposable
         File.WriteAllLines(_manifest,
         [
             "card_sleeve_1000110400.unity3d,hash,common,0.6,hash,0.6",
-            "card_sleeve_1000110400_m.unity3d,hash,common,0.0,hash,0.0", // dup of same id
+            "card_sleeve_1000110400_m.unity3d,hash,common,0.0,hash,0.0",
             "card_sleeve_101021010.unity3d,hash,common,0.6,hash,0.6",
             "unrelated_line.unity3d,hash",
         ]);
@@ -29,7 +29,7 @@ public class SleeveListTests : IDisposable
         Assert.Contains(1000110400L, ids);
         Assert.Contains(101021010L, ids);
         Assert.Contains(SleeveListBuilder.DefaultSleeveId, ids);
-        Assert.Equal(3, ids.Length); // two sleeves + default, dedup on _m
+        Assert.Equal(3, ids.Length); // the two sleeves and the default
     }
 
     [Fact]

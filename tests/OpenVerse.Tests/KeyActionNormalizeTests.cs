@@ -3,7 +3,7 @@ using OpenVerse.Battle;
 
 namespace OpenVerse.Tests;
 
-// The sender nests selectCard, the receiver wants it flat. these lock in the shape the peer's ConvertToListInt accepts
+// The sender nests selectCard, but the peer's ConvertToListInt reads it flat
 public class KeyActionNormalizeTests
 {
     static JsonObject Norm(string json)
@@ -13,7 +13,6 @@ public class KeyActionNormalizeTests
         return body;
     }
 
-    // the exact payload captured from the stalled match (playSeq 18)
     const string Captured = """
         {"playIdx":30,"keyAction":[{"type":2,"cardId":120031020},{"type":1,"cardId":800034040,"selectCard":{"cardId":[109034010],"open":0}}],"type":30}
         """;
@@ -33,7 +32,7 @@ public class KeyActionNormalizeTests
         Assert.Null(e["open"]);
     }
 
-    // entry order feeds transformBeforeCardId: Accelerated must still precede Choice
+    // The receiver reads transformBeforeCardId in entry order, so the Accelerated entry has to stay ahead of the Choice
     [Fact]
     public void EntryOrderAndOtherFieldsSurvive()
     {
@@ -44,7 +43,6 @@ public class KeyActionNormalizeTests
         Assert.Equal(800034040, ka[1]!["cardId"]!.GetValue<int>());
     }
 
-    // BurialRate: the sender buries cardIdx inside selectCard, the receiver reads it off the entry
     [Fact]
     public void BurialRateCardIdxIsHoistedOntoTheEntry()
     {

@@ -6,8 +6,6 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// projection and spin are the two things only a pair can supply, and both are gated: a host that never built the engine
-// must relay exactly as it does today. these pin the gate, since an ungated engine opinion reaches a player
 [Collection("Sqlite")]
 public class ProjectionTests
 {
@@ -41,7 +39,6 @@ public class ProjectionTests
         return new Rig { Hub = hub, A = s };
     }
 
-    // Observe is the default role and it is supposed to reach no client, so neither of these may answer at it
     [Fact]
     public void ProjectionIsSilentBelowAdviseCost()
     {
@@ -58,7 +55,6 @@ public class ProjectionTests
         Assert.False(body.ContainsKey("spin"));
     }
 
-    // an actor that already stated its own spin owns that number. The relay must not second-guess it
     [Fact]
     public void SpinLeavesAStatedValueAlone()
     {
@@ -67,7 +63,6 @@ public class ProjectionTests
         Assert.Equal(3, (int)body["spin"]!);
     }
 
-    // with no engine present nothing may be invented: a host that never built the assemblies relays as before
     [Fact]
     public void NothingIsInventedWithoutAnEngine()
     {

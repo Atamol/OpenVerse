@@ -10,7 +10,7 @@ public class UnlimitedUnlockTests
     const int BaseCardIdCol = 63;
     const int ClanCol = 7;
 
-    // 79 columns, with a quoted voice field holding commas at the position the real master puts one
+    // The real master has a quoted voice field with commas there too
     static string Row(int cardId, int baseCardId, string resurgent, string clan = "0")
     {
         var f = Enumerable.Repeat("0", CardMasterCodec.Columns.Length).ToArray();
@@ -99,7 +99,6 @@ public class UnlimitedUnlockTests
     [Fact]
     public void RestrictedListNamesEveryBaseCardOnceAtTheRaisedCap()
     {
-        // two ids sharing a base card (a card and its foil) must collapse to one entry
         var csv = string.Join('\n', Row(10, 10, "0"), Row(11, 10, "0"), Row(20, 20, "0"));
         var json = UnlimitedUnlock.RestrictedListJson(csv);
         using var doc = JsonDocument.Parse(json);
@@ -109,8 +108,7 @@ public class UnlimitedUnlockTests
         Assert.Equal(UnlimitedUnlock.MaxCopies, map["20"]);
     }
 
-    // CardParameter overwrites its built-in 3 with whatever this says, so the cap has to be the deck size or the
-    // editor still stops short
+    // CardParameter overwrites its built-in 3 with this, so anything below the deck size still stops the editor short
     [Fact]
     public void TheRaisedCapIsTheWholeDeck()
         => Assert.Equal(40, UnlimitedUnlock.MaxCopies);
@@ -127,7 +125,6 @@ public class UnlimitedUnlockTests
         Assert.True(wasSet > 0, "the real master has no resurgent cards, so this test proves nothing");
         Assert.Equal(0, after.Count(l => Field(l, ResurgentCol) == "1"));
 
-        // the rewrite splices one field, so every other column has to read back identical
         for (var i = 0; i < before.Length; i++)
         {
             Assert.Equal(Field(before[i], 0), Field(after[i], 0));
@@ -153,7 +150,7 @@ public class UnlimitedUnlockTests
         });
     }
 
-    // the client keeps the master it already downloaded when the hash matches, so a flip has to change the hash
+    // The client keeps the master it has while the hash matches
     [Fact]
     public void TheUnlockedMasterDiffersFromTheLockedOne()
     {

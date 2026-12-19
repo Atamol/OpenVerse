@@ -5,10 +5,8 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// nobody reports a natural lethal: the winner only closes its turn and the loser's own report rides a handshake the
-// passthrough relay never completes, so the relay authors the result off the leader life it tracks. authoring it from
-// inside the handler that just relayed the killing blow is what made the loser lose without ever seeing the attack, so
-// the verdict is held until the action closes
+// Nobody reports a natural lethal, so the relay calls it off the leader life it tracks. It holds the result until the
+// action closes, or the loser's battle ends before the killing blow is shown
 [Collection("Sqlite")]
 public class NaturalFinishTests
 {
@@ -39,7 +37,7 @@ public class NaturalFinishTests
 
         public int HeldCount => ((System.Collections.IDictionary)Field(Hub, "_pendingFinish")).Count;
 
-        // set only once BattleFinish has actually gone out
+        // set only once BattleFinish has gone out
         public bool Decided => ((System.Collections.IDictionary)Field(Hub, "_finished")).Count > 0;
     }
 
@@ -66,7 +64,6 @@ public class NaturalFinishTests
         Assert.False(r.Decided);
     }
 
-    // a second killing action in the same sequence must not queue a second result
     [Fact]
     public void HoldsOneVerdictPerBattle()
     {

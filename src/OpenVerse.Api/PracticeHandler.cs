@@ -1,7 +1,6 @@
 namespace OpenVerse.Api;
 
-// battle and AI run client-side, so this only serves the opponent roster and records the result
-// AI decks/logic load from the client's master_practice_ai_setting bundle by ai_deck_level/ai_logic_level
+// The AI and its decks live in the client, which picks them by ai_deck_level and ai_logic_level
 public sealed class PracticeHandler
 {
     readonly string _rosterJson;

@@ -4,9 +4,8 @@ using OpenVerse.Engine;
 
 namespace OpenVerse.Tests;
 
-// The gate for the mirror pair. two instances that silently share one engine still print two plausible boards, because
-// ShadowBattle.Mgr is an instance reference while only the static BattleManagerBase.main gets stolen, so nothing about
-// board output can catch it. Assert on identity instead
+// Two instances sharing one engine still print two plausible boards, since only the static BattleManagerBase.main is
+// stolen, so these tests compare identity and not boards
 [Collection("Engine")]
 public class EngineContextTests
 {
@@ -45,8 +44,7 @@ public class EngineContextTests
         Assert.Same(alcA, AssemblyLoadContext.GetLoadContext(csA));
         Assert.NotSame(AssemblyLoadContext.Default, AssemblyLoadContext.GetLoadContext(csA));
 
-        // Distinct Types mean distinct static storage. AssemblyQualifiedName is identical in both, so identity is the
-        // only discriminator that works here
+        // AssemblyQualifiedName is the same in both, so only identity tells them apart
         var bmbA = csA.GetType("BattleManagerBase")!;
         var bmbB = csB.GetType("BattleManagerBase")!;
         Assert.NotSame(bmbA, bmbB);
@@ -54,19 +52,18 @@ public class EngineContextTests
         Assert.Null(Live(bmbB));
 
         // BattleManagerBase's ctor does main = this on every battle it builds
-        var hA = (int)hostA.GetMethod("Create", PubS)!.Invoke(null, [7, true, Deck(), Deck(), new[] { 1, 2, 3 }, new[] { 1, 2, 3 }])!;
+        var hA = (int)hostA.GetMethod("Create", PubS)!.Invoke(null, [7, true, Deck(), Deck(), new[] { 1, 2, 3 }, new[] { 1, 2, 3 }, 0, 0, 10, 10])!;
         Assert.True(hA > 0);
         Assert.NotNull(Live(bmbA));
-        Assert.Null(Live(bmbB));               // the assertion this whole stage exists for
+        Assert.Null(Live(bmbB));
         var a0 = Live(bmbA);
 
-        var hB = (int)hostB.GetMethod("Create", PubS)!.Invoke(null, [99, false, Deck(), Deck(), new[] { 2, 3, 4 }, new[] { 2, 3, 4 }])!;
+        var hB = (int)hostB.GetMethod("Create", PubS)!.Invoke(null, [99, false, Deck(), Deck(), new[] { 2, 3, 4 }, new[] { 2, 3, 4 }, 0, 0, 10, 10])!;
         Assert.True(hB > 0);
-        Assert.Same(a0, Live(bmbA));           // B did not steal A
+        Assert.Same(a0, Live(bmbA));
         Assert.NotSame(Live(bmbA), Live(bmbB));
         Assert.False(bmbB.IsInstanceOfType(Live(bmbA)));
 
-        // the other singleton a battle hangs off
         Assert.NotSame(csA.GetType("GameMgr")!.GetField("_instance", NonPubS)!.GetValue(null),
                        csB.GetType("GameMgr")!.GetField("_instance", NonPubS)!.GetValue(null));
 
@@ -74,8 +71,7 @@ public class EngineContextTests
         hostB.GetMethod("Close", PubS)!.Invoke(null, [hB]);
     }
 
-    // measured: a null-returning override and one throwing FileNotFoundException both let the binder fall through to a
-    // Default-context copy, with no exception and no log. The refusal has to be a shape the binder does not retry past
+    // On a null or a FileNotFoundException the binder quietly falls back to a copy in the Default context
     [Fact]
     public void TheResolverRefusesRatherThanFallingBackToDefault()
     {
@@ -87,7 +83,6 @@ public class EngineContextTests
         Assert.Fail($"the refusal did not name the context: {e}");
     }
 
-    // the card whose ability broke the relay: if the engine can describe it out of a context, it can adjudicate it
     [Fact]
     public void ResolvesARealCardsDefinition()
     {
@@ -103,7 +98,7 @@ public class EngineContextTests
         Assert.Contains("summon_card", skill);
     }
 
-    // over-tighten the allow-list and the flat Dictionary<string, object> surface starts crossing a type boundary
+    // Too tight an allow-list gives each context a Dictionary<string, object> of its own
     [Fact]
     public void BclTypesStayUnifiedAcrossContexts()
     {

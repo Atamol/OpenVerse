@@ -4,8 +4,7 @@ using OpenVerse.Battle;
 
 namespace OpenVerse.Tests;
 
-// A pulled cable leaves the socket half-open, so PeerClosed can be minutes late or never fire. The heartbeat used to
-// answer peerOnline: true unconditionally, which left the survivor waiting on someone who was already gone
+// A pulled cable leaves the socket half-open, so PeerClosed can come minutes late or never
 public class PeerSilenceTests
 {
     static Session At(DateTimeOffset lastHeard)
@@ -28,11 +27,10 @@ public class PeerSilenceTests
     public void JustInsideTheWindowIsStillOnline() =>
         Assert.True(BattleHub.PeerIsOnline(At(Now - BattleHub.PeerSilence + TimeSpan.FromSeconds(1)), Now));
 
-    // a transient lookup miss must not read as a drop, or the client greys out mid-mulligan
+    // Told that the peer is gone, the client greys out mid-mulligan
     [Fact]
     public void AMissingPeerIsNotADrop() => Assert.True(BattleHub.PeerIsOnline(null, Now));
 
-    // the client gives up at 95s, so the relay has to decide well before that or both sides just sit there
     [Fact]
     public void FiresWellInsideTheClientTimeout() =>
         Assert.True(BattleHub.PeerSilence < TimeSpan.FromSeconds(95));

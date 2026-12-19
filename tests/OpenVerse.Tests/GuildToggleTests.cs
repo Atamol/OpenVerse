@@ -30,7 +30,7 @@ public class GuildToggleTests : IDisposable
 
     (int Code, string Data) Call(string name, string udid = Udid) => _handler.Handle(Base + name, udid);
 
-    // opening the screen from home, which is the only thing that counts as pressing the button
+    // Only opening the screen from home counts as a press
     (int Code, string Data) Press(string udid = Udid)
     {
         _handler.ArmFromHome(udid);
@@ -61,7 +61,6 @@ public class GuildToggleTests : IDisposable
         Assert.False(_unlocks.IsOn(Udid));
     }
 
-    // the search list is the only text on that screen the server fills in, so it is where the state is reported
     [Fact]
     public void TheSearchRowReportsTheCurrentState()
     {
@@ -70,7 +69,6 @@ public class GuildToggleTests : IDisposable
         Assert.Contains("ON", GuildName());
     }
 
-    // a flip only reaches the client through login, so saying ON while the running session is still OFF is a lie
     [Fact]
     public void TheSearchRowSaysWhenTheFlipHasNotReachedTheClient()
     {
@@ -91,14 +89,13 @@ public class GuildToggleTests : IDisposable
         Assert.True(_unlocks.IsOn(Udid));
     }
 
-    // GuildApply.OpenCategory runs guild/info a second time and NOT_JOINING keeps that tab in the menu, so flipping
-    // on every one of them undoes what the user just did
+    // GuildApply.OpenCategory calls guild/info again, so not every info is a press
     [Fact]
     public void MovingBetweenTabsDoesNotFlipItBack()
     {
         Press();
         Assert.True(_unlocks.IsOn(Udid));
-        Call("info");   // 申請中 tab
+        Call("info");   // the 申請中 tab
         Call("info");
         Assert.True(_unlocks.IsOn(Udid));
     }
@@ -127,14 +124,13 @@ public class GuildToggleTests : IDisposable
         Assert.True(new UnlockStore(_dbPath).IsOn(Udid));
     }
 
-    // GuildInfo reads all four without checking they are there, so a missing one takes the screen down
     [Fact]
     public void InfoCarriesEveryFieldTheClientReadsUnguarded()
     {
         var root = JsonDocument.Parse(Press().Data).RootElement;
         foreach (var key in new[] { "max_member_num", "max_sub_leader_num", "guild_status", "usable_stamp_list" })
             Assert.True(root.TryGetProperty(key, out _), $"{key} is missing");
-        Assert.Equal(0, root.GetProperty("guild_status").GetInt32()); // NOT_JOINING -> the search category
+        Assert.Equal(0, root.GetProperty("guild_status").GetInt32()); // NOT_JOINING
     }
 
     [Fact]
@@ -149,7 +145,7 @@ public class GuildToggleTests : IDisposable
             Assert.True(row.TryGetProperty(key, out _), $"{key} is missing");
     }
 
-    // NetworkTask sends 2000-2999 to the each-function maintenance popup, which closes and does nothing else
+    // NetworkTask shows 2000-2999 in a maintenance popup that only closes
     [Theory]
     [InlineData("create")]
     [InlineData("join")]
@@ -169,7 +165,7 @@ public class GuildToggleTests : IDisposable
     public void ChatIsDeclinedTheSameWay()
         => Assert.Equal(GuildHandler.GuildMaintenance, _handler.Handle("/shadowverse/guild_chat/post", Udid).ResultCode);
 
-    // moving between the category tabs fires these, and an error there would pop a dialog at someone just looking
+    // Switching tabs calls these, and an error would pop a dialog
     [Theory]
     [InlineData("invited_guild_list", "list")]
     [InlineData("join_request_list", "list")]

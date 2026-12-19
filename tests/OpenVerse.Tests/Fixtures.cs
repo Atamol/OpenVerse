@@ -2,21 +2,17 @@ using System.IO.Compression;
 
 namespace OpenVerse.Tests;
 
-// The card master is not shipped (each host extracts its own) and neither is Assembly-CSharp, so the engine tests skip
-// rather than fail when they are absent. that skip is silent, which is why the release layout moving data under
-// server/ took every engine test out of the run without turning anything red. TheFixturesResolve below is the guard
+// The card master and Assembly-CSharp are not in the repo, and the tests that need them pass silently without them
 static class Fixtures
 {
     static string Root => Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..");
 
-    // Release/data was the layout before the zip was restructured. both are listed so an old tree still resolves
     static readonly string[] DataDirs = ["release/server/data", "release/data"];
 
     public static string? DataDir() =>
         DataDirs.Select(d => Path.Combine(Root, d.Replace('/', Path.DirectorySeparatorChar)))
                 .FirstOrDefault(d => File.Exists(Path.Combine(d, "card_master_full.csv.gz")));
 
-    // the engine is a net48 build of the client's own assemblies, copied next to the test binary by the build
     public static bool EngineDlls =>
         File.Exists(Path.Combine(AppContext.BaseDirectory, "OpenVerse.EngineHost.dll"))
         && File.Exists(Path.Combine(AppContext.BaseDirectory, "Assembly-CSharp.dll"));
@@ -37,8 +33,6 @@ static class Fixtures
 
 public class FixtureResolutionTests
 {
-    // without this the whole engine half of the suite can go green while never running. if the DLLs are here, the tree
-    // was built, and a card master that cannot be found means the path moved rather than that this host lacks the data
     [Fact]
     public void TheFixturesResolveWhenTheEngineIsBuilt()
     {
@@ -48,8 +42,6 @@ public class FixtureResolutionTests
             + "every engine test is silently skipping. Add the new location to Fixtures.DataDirs");
     }
 
-    // OpenVerse.EngineHost is not in OpenVerse.slnx, so `dotnet build` never compiles it and an edit there is silently
-    // dropped: the tests keep running the previous DLL and pass. Cost me a wrong conclusion once already
     [Fact]
     public void TheCopiedEngineHostIsNotOlderThanItsSource()
     {

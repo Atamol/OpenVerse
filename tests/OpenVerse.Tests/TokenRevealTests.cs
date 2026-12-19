@@ -6,9 +6,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// A token minted mid-match has no deck slot, so the ledger built from the deck can never name it and its index runs
-// past 40. The actor does say what it is, in orderList's `add` record, but orderList has no readers on the client, so
-// the identity dies on arrival unless the relay moves it somewhere the client reads
+// A token has no deck slot, and the actor names it only in orderList's add record, which the client never reads
 [Collection("Sqlite")]
 public class TokenRevealTests
 {
@@ -51,7 +49,6 @@ public class TokenRevealTests
         return r;
     }
 
-    // the message exactly as the relay saw it: playing idx 2 mints two tokens at 41 and 42
     static JsonObject Summon() => JsonNode.Parse("""
         {"uri":"PlayActions","type":30,"playIdx":2,
          "orderList":[{"metamorphose":{"idx":[2],"isSelf":1,"after":{"cardId":800244120}}},
@@ -72,7 +69,6 @@ public class TokenRevealTests
         Assert.Equal(900211010, r.Ledger[42]);
     }
 
-    // and once it is learned, the ordinary naming pass carries it to the peer
     [Fact]
     public void ASummonedTokenIsNamedForThePeer()
     {
@@ -82,7 +78,6 @@ public class TokenRevealTests
         Assert.Contains(list, e => e!["idx"]!.GetValue<int>() == 42 && e["cardId"]!.GetValue<int>() == 900211010);
     }
 
-    // the peer's own tokens are not ours to relabel
     [Fact]
     public void APeerSideAddIsIgnored()
     {
@@ -94,7 +89,6 @@ public class TokenRevealTests
         Assert.False(r.Ledger.ContainsKey(41));
     }
 
-    // a later message about the same index must resolve without another add record
     [Fact]
     public void TheIdentityOutlivesTheMessageThatMintedIt()
     {
@@ -107,7 +101,7 @@ public class TokenRevealTests
             """)!.AsObject();
         typeof(BattleHub).GetMethod("InjectKnownCard", MF)!.Invoke(r.Hub, [r.A, "PlayActions", later]);
 
-        Assert.Null(later["knownList"]);   // an attack is not a hand play, so no knownList - but the ledger knows it
+        Assert.Null(later["knownList"]);   // an attack, not a play out of hand
         Assert.Equal(900211020, r.Ledger[41]);
     }
 
