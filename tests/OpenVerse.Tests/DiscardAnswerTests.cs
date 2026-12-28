@@ -47,7 +47,7 @@ public class DiscardAnswerTests
         Assert.True(p.A.TryCards(isSelfPlayer: true, out var own), "the actor's board gave no cards");
         Assert.Equal(("11", "9"), (own["field.1.atk"], own["field.1.life"]));
 
-        // Hand mode goes by the cards the message names, so its own question stays unanswered
+        // Without fromTwin CreateList gets no selected cards and throws, so the question is declined
         Assert.False(p.A.TryConditionAnswers(true, 1, Questions(), out _));
         Assert.True(p.A.TryConditionAnswers(true, 1, Questions(), out var rows, fromTwin: true));
         Assert.Equal(new[] { 2, 2 }, rows.Select(r => (int)r!["param"]!).ToArray());

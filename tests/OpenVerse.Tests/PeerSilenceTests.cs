@@ -4,7 +4,6 @@ using OpenVerse.Battle;
 
 namespace OpenVerse.Tests;
 
-// A pulled cable leaves the socket half-open, so PeerClosed can come minutes late or never
 public class PeerSilenceTests
 {
     static Session At(DateTimeOffset lastHeard)

@@ -103,7 +103,7 @@ public class ConditionAnswerTests
         Assert.Null(body["knownList"]);
     }
 
-    // tribe 7 is machine, and neither card drawn here is one
+    // Tribe 7 is machine, and neither card drawn here is one
     const string Nightmare = """
         {"type":30,"playIdx":16,"orderList":[{"move":{"idx":[16],"isSelf":1,"from":10,"to":30}},
           {"move":{"idx":[24,33],"isSelf":1,"from":0,"to":10,"is_open":[0,1],"skillTarget":["11620","11630"]}},

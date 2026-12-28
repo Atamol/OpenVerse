@@ -43,7 +43,7 @@ public class AccelerateRevealTests
         Assert.Equal(800844081, Peer(body)["knownList"]![0]!["cardId"]!.GetValue<int>());
     }
 
-    // The shadow takes the original body, so it has to keep the hand card's id
+    // With the twin off the actor's board takes this body, so it has to keep the hand card's id
     [Fact]
     public void TheRelayCopyIsLeftAlone()
     {

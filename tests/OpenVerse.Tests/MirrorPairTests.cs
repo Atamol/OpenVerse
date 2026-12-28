@@ -11,7 +11,7 @@ public class MirrorPairTests
     static int[] DeckA() => Enumerable.Repeat(101334020, 40).ToArray();
     static int[] DeckB() => Enumerable.Repeat(113131030, 40).ToArray();
 
-    // A board answers nothing until it has seen a TurnStart
+    // With OPENVERSE_ENGINE_TWIN=0 a board answers nothing until it has seen a TurnStart
     static MirrorPair? Pair(string csv)
     {
         var p = MirrorPair.Boot(csv, "test");

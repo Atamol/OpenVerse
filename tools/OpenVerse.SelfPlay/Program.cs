@@ -1,7 +1,6 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.IO.Compression;
-using System.Net.WebSockets;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using OpenVerse.Battle;
@@ -16,10 +15,11 @@ static class Program
     {
         var o = Options.Parse(args);
         Directory.CreateDirectory(o.Out);
+        GameData.CopyTables(GameInstall.ClientData(), EngineContext.GameDir, Console.WriteLine);
         if (o.Batch) return Batch.Run(o, args);
         var decks = DeckList.Load(o.DeckFile);
-        var csv = ReadGz(Path.Combine(o.Root, "release", "server", "data", "card_master_full.csv.gz"));
-        var dataDir = Path.Combine(o.Root, "release", "server", "data");
+        var dataDir = File.Exists(Path.Combine(Layout.Data, Layout.CardMasterName)) ? Layout.Data : Path.Combine(o.Root, "src", "OpenVerse.Api", "data");
+        var csv = ReadGz(Path.Combine(dataDir, Layout.CardMasterName));
         var costs = CardCostMap.Load(dataDir);
         var baseIds = BaseCardIdMap.Load(dataDir);
         var ai = Path.Combine(o.Root, "analysis", "selfplay", "aidata");
@@ -44,7 +44,7 @@ static class Program
         {
             Environment.SetEnvironmentVariable("OPENVERSE_ENGINE_ROLE", o.EngineRole);
             if (!OpenVerse.Engine.ShadowBridge.Init(csv)) Console.WriteLine($"relay engine off: {OpenVerse.Engine.ShadowBridge.Failure}");
-            // The pair Init boots is enough for one room, so skip the pool's second one
+            // One room needs no pool, and without one For keeps handing out the pair the match ran on
             typeof(OpenVerse.Engine.ShadowBridge).GetProperty("Pool")!.SetValue(null, null);
         }
 
@@ -216,7 +216,7 @@ sealed class Match
         ((IDictionary)typeof(BattleHub).GetField("_stableSeed", MF)!.GetValue(_hub)!)["selfplay"] = o.Seed;
     }
 
-    // The real constructor, for the queue the relay's sends land in. The null socket is never touched
+    // Without a link the session only keeps what the relay sends
     static Session NewSession(SessionManager sessions, string id, string viewer)
     {
         var s = new Session(null!, "selfplay", viewer);
@@ -225,7 +225,7 @@ sealed class Match
         return s;
     }
 
-    // listed keeps the TSV order, which is sorted by cost, so every seed deals the same first three
+    // listed keeps the TSV order, so every seed deals the same first three
     void DealDecks()
     {
         if (_o.Deal == "listed")
@@ -283,6 +283,17 @@ sealed class Match
         CheckMulligan(randomBefore);
     }
 
+    // The player who is not on turn reports the end of the match, and the relay answers with the result
+    void CheckResult()
+    {
+        var active = _b.IsMyTurn ? _b : _a;
+        var reporter = Other(active);
+        var (own, peer) = ((int, int))typeof(BattleHub).GetMethod("Outcome", MF)!.Invoke(_hub, [Of(reporter)])!;
+        Console.WriteLine($"-- the relay answers {own}/{peer}, the clients ended with {reporter.Result()}/{active.Result()}");
+        if ((reporter.Result() != NotFinish && reporter.Result() != own) || (active.Result() != NotFinish && active.Result() != peer))
+            _problems.Add($"turn {_turn}: the relay would answer {own}/{peer} to {reporter.Name}/{active.Name}, which ended with {reporter.Result()}/{active.Result()}");
+    }
+
     JsonObject Request(Client c, string uri)
     {
         JsonObject? due = null;
@@ -321,20 +332,11 @@ sealed class Match
         }
     }
 
-    // SendMsg queues a text header, then the message itself in binary
     static List<JsonObject> Outgoing(Session s)
     {
-        var channel = typeof(Session).GetField("_outgoing", MF)!.GetValue(s)!;
-        var reader = channel.GetType().GetProperty("Reader")!.GetValue(channel)!;
-        var tryRead = reader.GetType().GetMethod("TryRead")!;
-        var found = new List<JsonObject>();
-        var args = new object?[1];
-        while ((bool)tryRead.Invoke(reader, args)!)
-        {
-            var frame = args[0]!;
-            if ((WebSocketMessageType)frame.GetType().GetProperty("Type")!.GetValue(frame)! != WebSocketMessageType.Binary) continue;
-            found.Add(JsonNode.Parse(BattleCodec.DecodeMsg((byte[])frame.GetType().GetProperty("Data")!.GetValue(frame)!))!.AsObject());
-        }
+        var kept = (List<(int Seq, string Json)>)typeof(Session).GetField("_unconfirmed", MF)!.GetValue(s)!;
+        var found = kept.Select(m => JsonNode.Parse(m.Json)!.AsObject()).ToList();
+        kept.Clear();
         return found;
     }
 
@@ -428,7 +430,7 @@ sealed class Match
                 if (Notes()) { _aiStopped = $"turn {_turn} {active.Name}"; break; }
                 // Every report past the first divergence follows from it
                 if (!_o.KeepGoing && (_mismatches.Count > 0 || _problems.Any(p => p.Contains("ConductError")))) { _diverged = $"turn {_turn} {active.Name}"; break; }
-                if (_a.Result() != NotFinish || _b.Result() != NotFinish) break;
+                if (_a.Result() != NotFinish || _b.Result() != NotFinish) { CheckResult(); break; }
                 var mb = System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 >> 20;
                 if (mb > MemoryCapMB) { _problems.Add($"turn {_turn}: stopped at {mb} MB"); break; }
                 if (_a.IsMyTurn && _b.IsMyTurn) { _problems.Add($"turn {_turn}: both clients hold the next turn"); break; }
@@ -572,7 +574,7 @@ sealed class Match
         foreach (var item in from.TakeOutbox().Cast<Dictionary<string, object>>())
         {
             var uri = (string)item["uri"];
-            // Through text, since the relay reads JSON ints and a boxed enum or long would not read as one
+            // This goes through text, since the relay reads JSON ints and a boxed enum or long would not read as one
             var body = JsonNode.Parse(Json.From(item["body"])!.ToJsonString())!.AsObject();
             _sent[$"{from.Name} {uri}"] = _sent.GetValueOrDefault($"{from.Name} {uri}") + 1;
             switch (uri)
@@ -724,7 +726,7 @@ sealed class Match
         CardDiff("B", (Dictionary<string, string>)cb["self"], (Dictionary<string, string>)ca["enemy"]);
     }
 
-    // Kept out of the mismatches, since the stock receiver is never told part of this
+    // These stay out of the mismatches, since the stock receiver is never told part of this
     void CardDiff(string owner, Dictionary<string, string> own, Dictionary<string, string> seen)
     {
         foreach (var k in seen.Keys.Concat(own.Keys.Where(k => k.StartsWith("field.") || k.StartsWith("leader."))).Distinct())
@@ -1196,7 +1198,7 @@ static class ClientPatch
         PatchAIPicks(module, cards, cardType, cardList);
     }
 
-    // These sit on the AI's own decision path only, so received plays resolve as stock
+    // These change only what the AI decides, so received plays resolve as stock
     static void PatchAIPicks(Mono.Cecil.ModuleDefinition module, Mono.Cecil.TypeReference cards, Mono.Cecil.TypeReference cardType, Mono.Cecil.TypeReference cardList)
     {
         var ai = module.GetType("Wizard.AIOperationProcessor");

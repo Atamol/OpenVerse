@@ -1,14 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
+    <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>openverse-launcher</AssemblyName>
+    <AssemblyName>OpenVerse</AssemblyName>
     <RootNamespace>OpenVerse.Launcher</RootNamespace>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <ApplicationIcon>openverse.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="openverse.ico" LogicalName="openverse.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\OpenVerse.Common\OpenVerse.Common.csproj" />

@@ -5,12 +5,12 @@ namespace OpenVerse.Tests;
 public class ConductErrorTests
 {
     const string Sample =
-        "ID:100000001 {\\n&&1/16:34:2:382:[bid 47681 vid 100000001]CardID112821010Idx40 IsOperateReceive notHandCard" +
-        "&&1/16:34:2:383:[bid 47681 vid 100000001]ConductError" +
-        "&&1/16:34:20:072:[bid 47681 vid 100000001]IsOperateReceive actionCard null" +
-        "&&1/16:34:20:073:[bid 47681 vid 100000001]ConductError" +
-        "&&1/16:34:58:616:[bid 47681 vid 100000001]IsOperateReceive playCard null" +
-        "&&1/16:34:58:616:[bid 47681 vid 100000001]ConductError \\n}";
+        "ID:100000001 {\\n&&1/10:0:1:102:[bid 12345 vid 100000001]CardID112821010Idx40 IsOperateReceive notHandCard" +
+        "&&1/10:0:1:103:[bid 12345 vid 100000001]ConductError" +
+        "&&1/10:0:2:202:[bid 12345 vid 100000001]IsOperateReceive actionCard null" +
+        "&&1/10:0:2:203:[bid 12345 vid 100000001]ConductError" +
+        "&&1/10:0:3:300:[bid 12345 vid 100000001]IsOperateReceive playCard null" +
+        "&&1/10:0:3:300:[bid 12345 vid 100000001]ConductError \\n}";
 
     [Fact]
     public void ReadsEveryRefusalWithItsReason()
@@ -20,7 +20,7 @@ public class ConductErrorTests
         Assert.Equal(3, found.Count);
         Assert.Equal(["IsOperateReceive notHandCard", "IsOperateReceive actionCard null", "IsOperateReceive playCard null"],
                      found.Select(c => c.Reason));
-        Assert.All(found, c => Assert.Equal("47681", c.BattleId));
+        Assert.All(found, c => Assert.Equal("12345", c.BattleId));
         Assert.All(found, c => Assert.Equal("100000001", c.ViewerId));
     }
 
@@ -46,20 +46,20 @@ public class ConductErrorTests
     [Fact]
     public void ReadsASkillSelectionRefusal()
     {
-        var log = "&&1/16:57:48:585:[bid 98731 vid 100000002]IsOperateReceive IsSelectSkillCheck" +
-                  "&&1/16:57:48:586:[bid 98731 vid 100000002]ConductError";
+        var log = "&&1/10:0:4:405:[bid 54321 vid 100000002]IsOperateReceive IsSelectSkillCheck" +
+                  "&&1/10:0:4:406:[bid 54321 vid 100000002]ConductError";
 
         var found = ClientLog.Read(log);
 
         Assert.Single(found);
         Assert.Equal("IsOperateReceive IsSelectSkillCheck", found[0].Reason);
-        Assert.Equal("98731", found[0].BattleId);
+        Assert.Equal("54321", found[0].BattleId);
     }
 
     [Fact]
     public void FindsNothingInAnOrdinaryLog()
     {
-        var log = "&&1/16:7:41:273:[bid 47681 vid 1001]OnReceived URI:InitNetwork&&SetStatus:RoomReady";
+        var log = "&&1/10:0:5:500:[bid 12345 vid 1001]OnReceived URI:InitNetwork&&SetStatus:RoomReady";
 
         Assert.Empty(ClientLog.Read(log));
     }

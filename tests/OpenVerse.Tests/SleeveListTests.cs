@@ -29,7 +29,7 @@ public class SleeveListTests : IDisposable
         Assert.Contains(1000110400L, ids);
         Assert.Contains(101021010L, ids);
         Assert.Contains(SleeveListBuilder.DefaultSleeveId, ids);
-        Assert.Equal(3, ids.Length); // the two sleeves and the default
+        Assert.Equal(3, ids.Length);
     }
 
     [Fact]

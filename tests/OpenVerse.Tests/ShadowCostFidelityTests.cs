@@ -25,7 +25,6 @@ public class ShadowCostFidelityTests
         var (selfHand, oppoHand) = Capture.Hands(rows);
         Assert.Equal(DimensionShift, selfDeck[DimensionShiftIdx - 1]);
 
-        // No idxChangeSeed here, since the capture's own leaves the shadow 3 charges short
         var log = new List<string>();
         ShadowBridge.Begin(7, playerFirst: true, selfDeck, oppoDeck, selfHand, oppoHand, log.Add);
         Assert.True(ShadowBridge.WaitIdle(), "the shadow never finished starting");

@@ -5,35 +5,12 @@ namespace OpenVerse.Tests;
 public class NameResolverTests
 {
     [Fact]
-    public void FileWinsOverEverything()
+    public void TheLaunchersNameWinsOverSteam()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "ov-name-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(dir);
-        try
-        {
-            File.WriteAllText(Path.Combine(dir, "name.txt"), "# comment\n\n  Kirin  \n");
-            Assert.Equal("Kirin", NameResolver.Resolve(dir));
-        }
-        finally { Directory.Delete(dir, true); }
-    }
-
-    [Fact]
-    public void CommentOnlyFileIsIgnored()
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "ov-name-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(dir);
-        try
-        {
-            File.WriteAllText(Path.Combine(dir, "name.txt"), "# put your name here\n");
-            Assert.Null(NameResolver.FromFile(dir));
-        }
-        finally { Directory.Delete(dir, true); }
-    }
-
-    [Fact]
-    public void NoFileFallsThrough()
-    {
-        Assert.Null(NameResolver.FromFile(Path.Combine(Path.GetTempPath(), "ov-no-such-dir")));
+        var was = Environment.GetEnvironmentVariable("OPENVERSE_NAME");
+        Environment.SetEnvironmentVariable("OPENVERSE_NAME", "Someone");
+        try { Assert.Equal("Someone", NameResolver.Resolve()); }
+        finally { Environment.SetEnvironmentVariable("OPENVERSE_NAME", was); }
     }
 
     [Fact]

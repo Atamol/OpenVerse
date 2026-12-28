@@ -171,7 +171,7 @@ public class OpenedCardTests
         Assert.Null(e["from"]);
     }
 
-    // The zone lookup may already be past this message, so the card's own first move wins
+    // The lookup says 40 on purpose, since the card's own first move has to win over it
     [Fact]
     public void AShownCardsFirstMoveSaysWhereItWas()
     {

@@ -4,7 +4,7 @@ namespace OpenVerse.Engine;
 
 public static class ShadowBridge
 {
-    // Everything above Observe changes what players see, so it is opt-in
+    // Everything above Observe changes what players see, so only a real server asks for it
     public enum EngineRole { Off, Observe, AdviseCost, AnswerBlanks, DecideResult }
 
     public static EngineRole Role { get; private set; } = EngineRole.Observe;
@@ -27,10 +27,9 @@ public static class ShadowBridge
     public static int Dropped => Primary.Dropped;
     public static int Timeouts => Primary.Timeouts;
 
-    public static bool Init(string cardMasterCsv)
+    public static bool Init(string cardMasterCsv, EngineRole role = EngineRole.Observe)
     {
-        if (Enum.TryParse<EngineRole>(Environment.GetEnvironmentVariable("OPENVERSE_ENGINE_ROLE"), true, out var r))
-            Role = r;
+        Role = Enum.TryParse<EngineRole>(Environment.GetEnvironmentVariable("OPENVERSE_ENGINE_ROLE"), true, out var r) ? r : role;
         if (Pair is { Ready: true }) return true;
         var p = MirrorPair.Boot(cardMasterCsv, "engine");
         Pair = p;

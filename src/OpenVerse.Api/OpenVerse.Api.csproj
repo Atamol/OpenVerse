@@ -1,19 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
+    <ProjectReference Include="..\OpenVerse.Battle\OpenVerse.Battle.csproj" />
     <ProjectReference Include="..\OpenVerse.Common\OpenVerse.Common.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="stubs\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="data\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="certs\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- the name in the firewall prompt -->
+    <AssemblyTitle>OpenVerse</AssemblyTitle>
+    <!-- The web default runs each collection on all cores at once, and on a busy PC that stopped the server for up to 20 seconds -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
+
+  <Import Project="..\EngineHost.targets" />
 
 </Project>

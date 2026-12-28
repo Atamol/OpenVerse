@@ -21,10 +21,21 @@ public sealed class EngineContext : AssemblyLoadContext
 
     readonly Func<string, byte[]?> _image;
 
-    public EngineContext(string name, Func<string, byte[]?>? image = null) : base(name, isCollectible: true) =>
+    public EngineContext(string name, Func<string, byte[]?>? image = null) : base(name, isCollectible: true)
+    {
         _image = image ?? ClientImage.ForRelay;
+        // The host is built for .NET Framework and cannot reach this class
+        AppDomain.CurrentDomain.SetData("OpenVerse.GameDir", GameDir);
+    }
 
-    public static string FileOf(string name) => Path.Combine(AppContext.BaseDirectory, name + ".dll");
+    public static string GameDir { get; set; } = AppContext.BaseDirectory;
+
+    // The engine host and the CoreModule stand-in ship with the server, the rest is the client's
+    public static string FileOf(string name)
+    {
+        var shipped = Path.Combine(AppContext.BaseDirectory, name + ".dll");
+        return File.Exists(shipped) ? shipped : Path.Combine(GameDir, name + ".dll");
+    }
 
     protected override Assembly? Load(AssemblyName an)
     {

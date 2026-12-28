@@ -7,7 +7,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// In the engine collection because the twin tests flip the same static mode
+// The twin tests flip the same static mode, so this runs in their collection
 [Collection("Engine")]
 public class RelaySourceTests
 {

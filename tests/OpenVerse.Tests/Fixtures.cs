@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Runtime.CompilerServices;
+using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
@@ -7,7 +9,7 @@ static class Fixtures
 {
     static string Root => Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..");
 
-    static readonly string[] DataDirs = ["release/server/data", "release/data"];
+    static readonly string[] DataDirs = ["src/OpenVerse.Api/data"];
 
     public static string? DataDir() =>
         DataDirs.Select(d => Path.Combine(Root, d.Replace('/', Path.DirectorySeparatorChar)))
@@ -16,6 +18,13 @@ static class Fixtures
     public static bool EngineDlls =>
         File.Exists(Path.Combine(AppContext.BaseDirectory, "OpenVerse.EngineHost.dll"))
         && File.Exists(Path.Combine(AppContext.BaseDirectory, "Assembly-CSharp.dll"));
+
+    // The server copies the tables when it starts, but most engine tests run without a server
+    [ModuleInitializer]
+    internal static void TakeTables()
+    {
+        if (EngineDlls) GameData.CopyTables(GameInstall.ClientData(), AppContext.BaseDirectory, _ => { });
+    }
 
     public static string EngineHostSrc => Path.Combine(Root, "src", "OpenVerse.EngineHost");
 

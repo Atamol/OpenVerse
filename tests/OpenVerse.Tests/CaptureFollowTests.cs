@@ -41,7 +41,7 @@ public class CaptureFollowTests
         return new Run(relayed, unapplied, pair);
     }
 
-    // The capture does not replay without drops yet, so this prints them instead of asserting zero
+    // The capture does not replay without drops, so this prints them instead of asserting zero
     [Fact]
     public void FollowsTheCapturedMatchAndReportsWhatItDropped()
     {

@@ -16,7 +16,7 @@ public static class ClientImage
     {
         try { return Build(); }
         catch (Exception e) { Failure = e.Message; return null; }
-        // The server GC would keep Cecil's model of the whole client committed after boot
+        // Cecil's model of the whole client would stay committed long after boot
         finally { GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true); }
     });
 
@@ -35,11 +35,13 @@ public static class ClientImage
         var file = EngineContext.FileOf(Client);
         using var resolver = new DefaultAssemblyResolver();
         resolver.AddSearchDirectory(Path.GetDirectoryName(file)!);
+        resolver.AddSearchDirectory(AppContext.BaseDirectory);
         // Writing re-encodes default values typed as BCL enums, so Cecil needs their definitions, and the single-file server
         // has no BCL files on disk
         resolver.ResolveFailure += (_, name) =>
         {
             var bcl = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", "Framework64", "v4.0.30319", name.Name + ".dll");
+            if (!File.Exists(bcl)) bcl = Path.Combine(EngineContext.GameDir, "framework", name.Name + ".dll");
             return File.Exists(bcl) ? AssemblyDefinition.ReadAssembly(bcl, new ReaderParameters { AssemblyResolver = resolver }) : null;
         };
         using var asm = AssemblyDefinition.ReadAssembly(file, new ReaderParameters { AssemblyResolver = resolver });
@@ -122,7 +124,7 @@ public static class ClientImage
         hide.Operand = ifAny;
     }
 
-    // Blanked and not removed, because the isPlayer branch jumps to it
+    // blanked and not removed, because the isPlayer branch jumps to it
     static void DestroyedLog(ModuleDefinition module)
     {
         var clear = module.GetType("Wizard.Battle.UI.BattleLogManager").Methods.Single(m => m.Name == "ClearDestroyedCardList").Body.Instructions;
@@ -177,7 +179,7 @@ public static class ClientImage
         }
     }
 
-    // Blanked and not removed, because the recovery check jumps into it
+    // blanked and not removed, because the recovery check jumps into it
     static void NameLabels(ModuleDefinition module)
     {
         foreach (var name in new[] { "ResetChoiceEvolutionCardBuildInfo", "Banish" })

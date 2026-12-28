@@ -5,8 +5,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// The client takes its id from Matched's selfInfo.viewerId and drops every {vid, value} that is not its own, so two
-// seats on one id lose them all
+// The client tells its own {vid, value} from the peer's by Matched's selfInfo.viewerId, so two seats must not share an id
 [Collection("Sqlite")]
 public class ViewerIdTests
 {
@@ -85,7 +84,6 @@ public class ViewerIdTests
         Assert.NotEqual(r.Vid(owner), r.Vid(guest));
     }
 
-    // An id of 0 matches nothing, so the client would drop every {vid, value}
     [Fact]
     public void AnUnparseableIdStillBecomesSomethingUsable()
     {

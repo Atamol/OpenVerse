@@ -3,7 +3,7 @@ using OpenVerse.Battle;
 
 namespace OpenVerse.Tests;
 
-// Without a cardId the peer leaves the slot a placeholder and the summon never happens
+// Without a cardId the peer only has a placeholder there, so it summons a dummy or nothing at all
 public class SummonRevealTests
 {
     static JsonObject Reveal(string json, Dictionary<int, int> ledger)
@@ -136,7 +136,7 @@ public class SummonRevealTests
         Assert.Null(ul[0]!["cardId"]);
     }
 
-    // The first entry's cardId is latched for accelerate, so the order has to hold
+    // The receiver runs deck skills in uList order, so a split may not move the other rows
     [Fact]
     public void OtherEntriesKeepTheirOrderAroundASplit()
     {
@@ -317,7 +317,7 @@ public class SummonRevealTests
         return said;
     }
 
-    // 60 is FusionIngredient, which is declined for now
+    // 60 is FusionIngredient
     [Fact]
     public void AnUnhandledDestinationSaysSo()
     {

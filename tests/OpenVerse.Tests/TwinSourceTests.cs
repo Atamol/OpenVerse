@@ -391,7 +391,7 @@ public class TwinSourceTests
         Assert.Empty(e.Select(kv => kv.Key).Except(["idx", "cardId", "isSelf", "is_open", "from"]));
     });
 
-    // Without its name the peer drops the play, and without price and count it bills it wrong, so these are still asked
+    // The peer drops a play with no name, bills one with no price wrong and skips a skill with no count, so all are still asked
     [Fact]
     public void APlayTheLedgerCannotNameIsNamedPricedAndCountedAfterATimedOutSnapshot() => InRoom((hub, owner, _, pair) =>
     {

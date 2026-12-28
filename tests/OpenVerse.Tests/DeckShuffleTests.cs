@@ -5,7 +5,7 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// The client draws deck slots in order and never shuffles, so the draw order is all up to the relay
+// The opening hand is always slots 1 to 3 and the client never shuffles, so the relay has to
 [Collection("Sqlite")]
 public class DeckShuffleTests
 {

@@ -8,7 +8,7 @@
     <NoWarn>$(NoWarn);MSB3277;CS0618</NoWarn>
   </PropertyGroup>
 
-  <!-- Loaded by name at runtime, so they ship as content. The real UnityEngine.CoreModule throws headless, and the
+  <!-- loaded by name at runtime, so they ship as content. The real UnityEngine.CoreModule throws headless, and the
        shim takes its place -->
   <!-- A battle resolves types out of the Unity and plugin assemblies too, and a missing one faults where it cannot
        be caught -->

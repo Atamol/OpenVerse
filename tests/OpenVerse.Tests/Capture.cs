@@ -66,7 +66,7 @@ static class Capture
                         Put(side, Int(idxs[0]), Int(e["cardId"]));
         }
 
-        // Not WireFiller, which is ウォーターフェアリー and would bring a Last Words the client never had
+        // WireFiller will not do here, since it is ウォーターフェアリー and would bring a Last Words the client never had
         static int[] Build(Dictionary<int, int> known) =>
             [.. Enumerable.Range(1, DeckSize).Select(i => known.GetValueOrDefault(i, MirrorPair.Dummy))];
 

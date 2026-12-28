@@ -9,7 +9,7 @@ public class IntentPlayTests
 {
     static string? Csv() => Fixtures.CardMasterCsv();
 
-    // a 1 PP 1/1 with no targeting
+    // a 1 PP 1/2 with no targeting
     const int Plain = 100011010;
     static int[] Deck() => Enumerable.Repeat(Plain, 40).ToArray();
 
