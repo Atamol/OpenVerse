@@ -2,11 +2,11 @@
 
 # Battle sync
 
-How OpenVerse keeps the two clients' boards in step in PvP. The wire format is in [protocol.md](protocol.md) and the server layout in [server-design.md](server-design.md).
+How OpenVerse keeps both clients' boards in sync in PvP. The wire format is in [protocol.md](protocol.md) and the server layout in [server-design.md](server-design.md).
 
 ## Overview
 
-In PvP each client computes the match on its own, and the server hands one client's messages to the other. When the side that acted and the side that received get different results, the boards no longer match from that point on. This is called a desync.
+In PvP each client computes the match on its own, and the server passes each one's messages to the other. When the side that acted and the side that received get different results, the boards no longer match from that point on. This is called a desync.
 
 The client shows no error on screen when this happens. A desync looks like this:
 
@@ -37,15 +37,15 @@ The actor's message alone doesn't tell the receiver the following:
 - how an ability resolved (it is in the message's `orderList`, but the receiver doesn't read it)
 - whether an ability met its condition (the actor only sends the question)
 
-The receiver only adjusts cards it was given values for. With no cost given it uses the one in the card master, and it refuses a play that costs more than the PP left.
+The receiver only corrects cards that come with values. Without a cost it uses the one in the card master, and it rejects a play that costs more than the remaining PP.
 
 ## Mirrors
 
-The relay runs the client's battle engine on the server, replays the same match, and reads the values the receiver is missing off that board.
+The relay runs the client's battle engine on the server, replays the same match, and gets the values the receiver doesn't have from that board.
 
 ### Layout
 
-Each match has two mirrors, and each one stands for one client (`MirrorPair`). Its board has the same shape as that client's: the client's deck on its own side and dummy cards on the other.
+Each match has two mirrors, one per client (`MirrorPair`). A mirror's board is laid out like its client's, with the client's deck on its own side and dummy cards on the other.
 
 There are two mirrors for these reasons:
 
@@ -89,7 +89,8 @@ How many rooms can be open at once depends on the mirrors already built and the 
 
 - a room nobody is connected to stops counting after 60 seconds
 - with `OPENVERSE_ENGINE_PAIRS` set, the limit is the smaller of that number and the one worked out from memory
-- memory isn't given back until the server exits
+- memory isn't freed until the server exits
+- a mirror that stopped answering isn't used for another match
 - if there isn't enough memory when a match starts, it is relayed without a mirror
 
 ## Owner and visitor
@@ -101,6 +102,37 @@ A client reconnects for every match, so the order of connection alone doesn't te
 3. otherwise by the order of connection
 
 Both clients can have the same `viewer_id`, for example when a client was copied along with its saved data. In that case both are told the visitor's `viewer_id` plus 1.
+
+## Lost connections
+
+The relay keeps a player's state (`Session`) apart from the connection (`Link`). When the first message on a new connection isn't `InitNetwork` and the room has a player with the same `uuid`, the relay attaches the connection to that player and resends what didn't arrive ([protocol.md](protocol.md#reconnecting)). `InitNetwork` and `BattleStart` have no number, so they count as not arrived until the client's next message.
+
+- the relay waits up to 30 seconds for a disconnected player during a match, and up to 180 seconds in a room
+- after 3 seconds, the relay sends `ocs:WAITING` to the opponent, except during the mulligan
+- after 30 seconds in a match, the opponent wins. If the player reconnects later, the relay sends them the loss
+- after 180 seconds in a room, the relay sends `ocs:TIMEOUT` to the opponent
+- when both are ready but one has lost the connection, the match starts once that player is back
+- a player returning to the room after a match gets `SetupComplete` if the opponent is ready, `ocs:TIMEOUT` if the opponent has left, or `ocs:WAITING` if the opponent isn't back after 60 seconds
+- a client has no connection while it shows the match result. On returning to the room, the player gets `RoomEntry` if somebody else entered in the meantime, or `Kick` if the owner removed them
+- a player who starts over with `InitNetwork` after a disconnect or 10 seconds of silence forfeits the match
+
+Nobody else can enter the room until the visitor leaves, the owner removes the visitor, or 180 seconds have passed since the connection broke.
+
+The client closes a connection that doesn't answer for 5 seconds, so the relay waits for a mirror's answer on a separate thread.
+
+## Results
+
+When a match ends, the client whose turn it is sends `TurnEndFinal`, the other one sends `JudgeResult` with `log:100`, and the relay gives both their result in `BattleFinish`. `100` only means the match is over. The loser is decided in this order:
+
+1. the result on a mirror's board
+2. the leaders' life (if both are at 0 or less, the player whose turn it is loses)
+3. special wins and empty decks reported in `orderList` (`specialWin`, `deckOut`, `reverseDeckOut`)
+
+A client that gets `BattleFinish` skips the opponent's actions it hasn't played yet and shows the result. So when a match ends with a leader at 0 life, the client whose turn it is gets the result as soon as its `TurnEndFinal` arrives, and the other one once it has played the actions and sends `Judge`.
+
+If the other client has no result 20 seconds after `TurnEndFinal` or its last `Echo`, whichever is later, the relay decides in the same order and sends the result. A client sends `Echo` whenever it starts playing an action it received.
+
+When a match is stuck, the clients report it in `JudgeResult`. Once both have done so and the order above gives no answer, the player with more life left wins (if it is the same, the player whose turn it is loses). `log:700` means there was no action for 95 seconds. Both clients also send it when a player just takes a long time to think, so the match continues if both send `700`.
 
 ## Values the relay fills in
 
@@ -157,6 +189,8 @@ The actor sends an ability's condition as a question (`skillConditionCheck`). Th
 
 The number of cards an ability moved also comes from `skillTarget` on `move`, so that one works without a mirror.
 
+When a card with fusion also has an ability that checks the other cards in hand, the receiver only triggers that ability if `skillIndex` in `oppoTargetList` has the number of the fusion ability. The actor only sends that number when it fuses, so the relay adds it when the card is played.
+
 ### Accelerate and Crystallize
 
 The receiver checks an Accelerate or Crystallize play by the id of the card it turns into. So the played card's id is replaced with the first `card_id=` value in that card's abilities, plus 1 for a premium card.
@@ -177,11 +211,11 @@ The relay computes `spin` but doesn't send it by default, because a wrong count 
 
 ## Checks
 
-Results go to the server logs. When started from the launcher, the logs are in `openverse_log/`.
+Results go to the server logs. When started from the launcher, the logs are in `%LOCALAPPDATA%\OpenVerse\log`.
 
 ### Comparing the boards
 
-The actor's `TurnEnd`, and the `Judge` the receiver answers it with, each carry values the sender computed from its own board for both players (`battleCode`). The relay compares them in three parts (`ConsistencyWatch`):
+The actor's `TurnEnd` and the receiver's `Judge` reply each carry values for both players (`battleCode`), computed from the sender's own board. The relay compares them in three parts (`ConsistencyWatch`):
 
 - the totals (life, cards in the cemetery and deck, EP, maximum PP)
 - the hand
@@ -193,7 +227,7 @@ With `OPENVERSE_DESYNC=stop`, a match that differs twice in a row is ended as no
 
 A client checks a received `PlayActions` against its own board (`OperateReceiveChecker`): whether the acting card is there, whether the attack is legal, whether the played card is in hand and so on. It drops a message that doesn't fit and records a `ConductError`. The client uploads this record to the API server, so the reason is in the API server's log.
 
-The relay also runs the messages it passed on through the receiver's mirror and logs the ones that would be refused. The send is not taken back, because the actor's board is already settled by then.
+The relay also runs the messages it passed on through the receiver's mirror and logs the ones that would be refused. They still go to the receiver, because the actor's board is already final by then.
 
 ### Tests
 
@@ -206,7 +240,7 @@ These are the battle server's environment variables that change how a match runs
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OPENVERSE_ENGINE_ROLE` | `Observe` | how the mirrors are used. When started from the launcher, the value in `engine.txt` (`AnswerBlanks`) is used ([server-design.md](server-design.md#battle-engine)) |
+| `OPENVERSE_ENGINE_ROLE` | `AnswerBlanks` | how the mirrors are used ([server-design.md](server-design.md#battle-engine)) |
 | `OPENVERSE_ENGINE_PAIRS` | none | maximum number of rooms |
 | `OPENVERSE_ENGINE_PATCH` | `1` | `0` loads `Assembly-CSharp` without patching it, and puts the values worked out from the messages ahead of the mirror's |
 | `OPENVERSE_ENGINE_TWIN` | `1` | `0` handles the client's own actions as received messages too |

@@ -22,7 +22,7 @@ The specification is in [protocol.md](protocol.md).
 
 - [x] Create the project
 - [x] Implement the crypto and wire codec
-- [x] Redirect (hosts + self-signed HTTPS)
+- [x] Change the client's addresses
 - [x] Get past the title screen
 
 ## Phase 2: Card master and screens (done)
@@ -68,7 +68,8 @@ The specification is in [protocol.md](protocol.md).
 
 ![](https://progress-bar.xyz/40?width=500&title=Progress:)
 
-- [x] Launcher and setup
-- [x] Build the release package
-- [ ] Write the connection guide
-- [ ] Test everything from setup to a battle
+- [x] Launcher and installer
+- [x] Deck builder
+- [x] Server package for Linux
+- [x] Write the connection guide
+- [ ] Test everything from installing to a battle

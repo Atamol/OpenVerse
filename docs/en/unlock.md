@@ -6,7 +6,7 @@ Removes the deckbuilding limits in Unlimited. The guild button on the home scree
 
 - Resurgent cards can be used in Unlimited
 - A deck can hold up to 40 copies of the same card
-- The deck editor lists cards of every class
+- The deck editor lists cards of every class and can filter them by class
 
 A deck is still 40 cards. The Resurgent ban and the copy limit are only lifted in Unlimited, but cards of every class are also listed in the deck editor for the other formats.
 
@@ -38,31 +38,29 @@ Guilds are not supported. Create, join, invite, leave and chat return result cod
 | --- | --- | --- |
 | no Resurgent cards | the `IsResurgentCard` column in the card master | yes |
 | 3 copies of a card | a constant in `UnlimitedFormatBehavior`, overridden per card by `unlimited_restricted_base_card_id_list` in `load/index` | yes, through the override |
-| class | a filter `FilterController` builds from the deck's class | yes, cards pass the filter when their `clan` column is set to 0 |
+| class | a filter `FilterController` builds from the deck's class | no, the launcher changes the copy of the game |
 | 40-card deck | the constant `UnlimitedFormatBehavior.DeckCardNumMax` | no |
 
 `unlimited_restricted_base_card_id_list` sets the maximum number of copies per card. While the switch is on, every `base_card_id` is set to 40. The deck editor doesn't allow more copies than the player owns, so the owned count is set to 40 as well.
 
-### Cards of every class
+### Card masters
 
 The client holds two card masters (`Default` and `NextCardMaster` in `CardMaster.CardMasterId`). Deck editing and the other deckbuilding screens use `Default`. The one used in battle comes from `card_master_id` in the matching response (`DoMatchingBase.SettingCardMasterId`).
 
-While the switch is on, master 1 (`Default`) is sent with every `clan` set to 0, and master 2 (`NextCardMaster`) is sent unchanged. The filter on the deckbuilding screens is `(mask & 1 << card.Clan) != 0`, and while no class is picked the mask has bit 0 (neutral) set, so every card is listed.
+While the switch is on, master 1 (`Default`) is sent with every `IsResurgentCard` set to 0, and master 2 (`NextCardMaster`) is sent unchanged.
 
 `card_master_id` is 2 whether the switch is on or off. That way a player who switched it off but hasn't logged in again still battles on the unchanged master 2.
 
-### Limitations
+### Cards of every class
 
-- Filtering by a class in the deck editor or the card list shows nothing. Clearing the filter brings the cards back
-- Outside battles, card class icons and frames are shown as neutral
-- CP battles use master 1 (`PracticeDeckSelectConfirmDialog`), so cards that look at a class don't work correctly there
+The filter `FilterController.InitializeFilterForDeckEdit` sets up only lets the deck editor list neutral cards and those of the deck's class. The launcher changes this method in the copy of the game (`ClientPatch`). When `unlimited_restricted_base_card_id_list` has more than 100 entries, the deck editor uses the filter of the card list screen instead, which lists every class and has a button for each.
 
 ## Deck codes
 
-With a deck code created from a list of card ids, you can make a deck without picking the cards in the editor. Enter the `deck_code` value from the response in the client's deck code field (needs the [hosts setting](server-design.md#network)). Codes older than 30 days are deleted when the server starts.
+With a deck code created from a list of card ids, you can make a deck without picking the cards in the editor. Enter the `deck_code` value from the response in the client's deck code field. Codes older than 30 days are deleted when the server starts.
 
 ```bash
-curl -s -X POST http://localhost/openverse/deckcode -H 'Content-Type: application/json' -d '{"clan":1,"deck_format":1,"cardID":[100114010,100211010,100311010]}'
+curl -s -X POST http://localhost:3001/openverse/deckcode -H 'Content-Type: application/json' -d '{"clan":1,"deck_format":1,"cardID":[100114010,100211010,100311010]}'
 ```
 
 | Key | Meaning |
@@ -72,3 +70,17 @@ curl -s -X POST http://localhost/openverse/deckcode -H 'Content-Type: applicatio
 | `cardID` | the list of card ids |
 
 When it reads a code, the client checks that each card exists in the card master, but not whether the cards fit the deck's class or how many copies there are (`DeckCreateMenuUI`).
+
+Sending `{"deck_code":"ABC234"}` to the same address returns the deck as `{"deck":{"clan":1,"sub_clan":10,"cardID":[...]}}`, or `{}` for a code that isn't registered.
+
+The deck builder creates and reads deck codes the same way (`DeckCodes`). A code it creates is registered both on the host this PC joined last and on this PC, or only on this PC when the host can't be reached.
+
+### URL
+
+Along with the code, the deck builder shows a URL for the deck, and it can read one too (`DeckUrl`). It has the same form as the content of the game's QR code. The whole deck is in it, so it can be read without asking a host.
+
+```
+https://shadowverse-portal.com/deck/1.<class>.<card>.<card>...?lang=en
+```
+
+The class is the same number as `clan`, and a card is its id written as five digits in base 64. The digits are `0` to `9`, `A` to `Z`, `a` to `z`, `-` and `_`, in this order.

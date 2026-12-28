@@ -65,9 +65,9 @@ Steam版Shadowverseのクライアントがサーバーとやり取りする通�
 
 ## 認証
 
-クライアントはSteamのセッションチケットで認証し，`PostParams`に`viewer_id`，`steam_id`，`steam_session_ticket`を入れて送ります．OpenVerseはチケットを検証せず，`viewer_id`の発行だけを行います．
+クライアントはSteamのセッションチケットで認証し，`PostParams`に`viewer_id`，`steam_id`，`steam_session_ticket`を入れて送ります．OpenVerseはチケットを検証せず，`viewer_id`を発行するだけです．
 
-`viewer_id`を持たないクライアントは`tool/signup`を呼び，応答の`data_headers`から`viewer_id`，`short_udid`，`udid` (送った値と同じもの) を読みます．
+`viewer_id`を持たないクライアントは`tool/signup`を呼び，応答の`data_headers`から`viewer_id`，`short_udid`，`udid` (送った値と同じもの) を読みます．OpenVerseは`UDID`から9桁の`viewer_id`を計算するため，同じクライアントならどのサーバーでも同じ値になります．
 
 ## リクエストヘッダ (`NetworkTask.PrepareHeaders`)
 
@@ -86,11 +86,9 @@ Steam版Shadowverseのクライアントがサーバーとやり取りする通�
 
 ## APIエンドポイント
 
-起動，認証，課金のエンドポイントは`CuteNetworkDefine.ApiUrlList`，それ以外は`ApiType.ApiList`に定義されています．前者は次のとおりです．
+次に挙げる起動，認証，課金のエンドポイントは`CuteNetworkDefine.ApiUrlList`，それ以外は`ApiType.ApiList`に定義されています．
 
 `tool/signup`，`check/special_title`，`check/game_start`，`account/*`，`payment/*`，`payment_pc/*`
-
-デッキ，ソリティア，ルームマッチのAPIは，以降の節に記載します．
 
 ## デッキAPI
 
@@ -106,12 +104,12 @@ Steam版Shadowverseのクライアントがサーバーとやり取りする通�
 | `deck/update_leader_skin` | `deck_no, leader_skin_id, deck_format` | `data.user_deck` |
 | `deck/update_order` | `deck_order:int[], deck_format` | 更新後の`user_deck_*` |
 | `deck/delete_deck_list` | `deck_no_list:int[], deck_format` | 更新後の`user_deck_*` |
-| `auto_deck/create` | `deck_format, class_id, chosen_card_ids, tournament_id, rotation_id` | `data:[int...]` (カードIDの配列) |
+| `auto_deck/create` | `deck_format, class_id, chosen_card_ids, tournament_id, rotation_id` | `data:[int...]` (`chosen_card_ids`を含む，デッキ全体のカードID) |
 
 - デッキの必須項目は`deck_name` (string)，`class_id` (int，1〜8)，`card_id_array` (int[]) で，ほかは省略できる
 - 構築ルールはクライアントが判定し，サーバーは`restricted_card_exists`と`maintenance_card_list`を返す
-- OpenVerseは全カードを所持扱いにするため，所持の判定を行わない
-- デッキの共有 (`deck_code` / `deck`) は，公式ではDeckBuilderのホストが，OpenVerseではAPIサーバーが担当する．この通信は暗号化されない (`encrypt=false`)
+- OpenVerseは全カードを所持扱いにするため，所持しているかどうかを判定しない
+- デッキの共有 (`deck_code` / `deck`) の通信先は，公式ではDeckBuilderのホスト，OpenVerseではAPIサーバーになる．この通信は暗号化されない (`encrypt=false`)
 
 ## ソリティアコンテンツAPI
 
@@ -136,6 +134,7 @@ CP対戦 (練習戦) と大会上位デッキ紹介のAPIです．対戦とAIは
 | `open_room/create_room` | ルームの作成 (オーナー) | `data.room_id` (5桁の数字の文字列)，`data.node_server_url`，`data.is_invitation_user:bool` (ここまで必須)，`data.battle_id` |
 | `open_room/enter_room` | 入室 (ビジター) | `data.result_reason:int` (0=成功)，`data.oppo_info.{oppoId,battlePoint,degreeId,emblemId,country_code,rank,max_rank,userName,isOfficial}`，`data.node_server_url`，`data.is_friend:int`，`data.guild_id/oppo_guild_id`，`data.battle_type:int`，`data.deck_format:int` (`result_reason`が0の場合はすべて必須) |
 | `open_room/leave_room` | 退室 (ビジター) | `data.result_reason`，`data.room_result:int(1=OK)` |
+| `open_room/kick_room`，`open_room/force_kick_room` | ビジターを退室させる (オーナー)．後者は接続が切れたビジターに使う | `data.room_result:int(1=OK)` |
 | `open_room/close_room` | ルームの解散 (オーナー) | `result_code`のみ |
 | `open_room/force_release_room` | オーナーとの接続が切れたルームの解散 (ビジター) | `data.room_result:int(1=OK)`．`1`以外の場合，クライアントは10秒おきに再試行する |
 | `open_room/initialize_room_battle` | 対戦後にルームへ戻るときの状態の取得 | `data.battle_id`，`data.my_battle_result:{}`，`data.opponent_battle_result:{}`，`data.used_deck:int`，`data.is_settled:int` |
@@ -144,6 +143,7 @@ CP対戦 (練習戦) と大会上位デッキ紹介のAPIです．対戦とAIは
 | `open_room/ban_deck` | 禁止デッキの選択 | `result_code`のみ |
 
 - `room_id`はサーバーが割り当てる
+- `enter_room`は，その番号のルームが無い場合に結果コード`1751`，ほかのビジターがいる場合に`1752`を返す
 - `node_server_url`はスキームを除いた`host:port` (例: `127.0.0.1:3001`) で，クライアントが先頭に`ws://`を付ける
 - 相手の入室は，Socketの`RoomEntry`で通知される
 - `RoomCreate`と`RoomEntry`の結果が10秒以内に届かない場合，クライアントはタイムアウトとして扱う
@@ -155,7 +155,7 @@ CP対戦 (練習戦) と大会上位デッキ紹介のAPIです．対戦とAIは
 | `rotation_rank_battle/do_matching`，`unlimited_rank_battle/do_matching`，`crossover_rank_battle/do_matching` | ランクマッチ |
 | `open_room_battle/do_matching` | ルームマッチ |
 
-ほかの対戦形式にも，それぞれのパスがあります．ランクマッチでは，クライアントがマッチングに成功するまで繰り返し呼び出しますが，ルームマッチでは繰り返しません．Responseの項目は次のとおりです．
+ほかの対戦形式にも，それぞれのパスがあります．クライアントは，ランクマッチではマッチングに成功するまで繰り返し呼び出しますが，ルームマッチでは繰り返しません．Responseには次の項目があります．
 
 - `data.matching_state:int` (3004=SUCCEEDED，3007=SUCCEEDED_OWNER，3011=SUCCEEDED_AI)
 - `data.timeout_period:int`，`data.retry_period:int`，`data.node_server_url:string` (ルームマッチ以外で使い，成功前の応答でも必須)
@@ -180,7 +180,7 @@ WebSocketのアップグレード要求のHTTPヘッダで送られます．同�
 | `msg` | クライアント→サーバー | 通常のメッセージ．ペイロードは`MessagePack(CryptAES.encryptForNode(JSON(...)))`で，サーバーは`pubSeq` (int) をACKで返す |
 | `hand` | クライアント→サーバー | 手札の操作 (touch / select_skill / select_object / turn_end_ready / slide)．ペイロードは`MessagePack(JSON([...]))`で，暗号化しない．slideとselect_skillは4番目の要素が`pubSeq`で，サーバーはACKで返す |
 | `synchronize` | サーバー→クライアント | サーバーが送る通常のメッセージ．種別は`uri`で区別する |
-| `alive` | 双方向 | 死活監視 (Gungnir)．`InitNetwork`の成功後に始まる．サーバーは，送信元のクライアントの状態を`scs`，相手の状態を`ocs`に入れて返す (`ONLINE`，`WAITING`，`OFFLINE`，`TIMEOUT`) |
+| `alive` | 双方向 | 死活監視 (Gungnir)．`InitNetwork`の成功後に始まり，クライアントが5秒おきに送る．サーバーは，送信元のクライアントの状態を`scs`，相手の状態を`ocs`に入れて返す (`ONLINE`，`WAITING`，`OFFLINE`，`TIMEOUT`) |
 
 ### ペイロードの共通項目
 
@@ -189,7 +189,7 @@ WebSocketのアップグレード要求のHTTPヘッダで送られます．同�
 - `uuid:string`: `Certification.Udid`
 - `bid:string`: マッチング後の`battle_id`
 - `pubSeq:int`: クライアントが送るメッセージの連番 (2から始まる．ACKを求めないメッセージには付かない)
-- `playSeq:int`: サーバーが送るメッセージの連番
+- `playSeq:int`: サーバーが送るメッセージの連番 ([メッセージの番号](#メッセージの番号))
 - `cat:int`: 分類 (`1=battle, 2=matching, 3=room, 11=watch, 99=general`)
 
 ### 接続後のシーケンス
@@ -197,10 +197,35 @@ WebSocketのアップグレード要求のHTTPヘッダで送られます．同�
 1. クライアントが`InitNetwork` (cat:99) を送り，サーバーが`InitNetwork`を返す (ペイロードは任意)
 2. オーナーが`RoomCreate`，ビジターが`RoomEntry` (cat:3) を送り，サーバーが同じ`uri`のメッセージで`resultCode:1`を返す
 3. 両者がデッキを選んで`SetupComplete`を送ると，サーバーが両者に`RoomReady`を送る
-4. 両者が`open_room_battle/do_matching`を呼んで`InitRoomBattle` (cat:2) を送ると，サーバーが`Matched`を送る: `{uri, bid, turnState:0|1, selfInfo, oppoInfo, selfDeck:[{idx,cardId}...], playSeq:2}`
+4. 両者が`open_room_battle/do_matching`を呼んで`InitRoomBattle` (cat:2) を送ると，サーバーが`Matched`を送る: `{uri, bid, turnState:0|1, selfInfo, oppoInfo, selfDeck:[{idx,cardId}...], playSeq}`
 5. 両者が`Loaded` (cat:1) を送ると，サーバーが`BattleStart` (playSeqなし) を送る: `{uri, battleStartDate:<UNIX時刻，ミリ秒>, selfInfo, oppoInfo}`
-6. クライアントが`Deal`を送ると，サーバーが`Deal` (playSeq:3) を返す: `{uri, cards:[{idx,cardId,isSelf,pos,to}...], idxChangeSeed, oppoIdxChangeSeed}`．サーバーが先に送ると，クライアントでマリガンが始まらない
+6. クライアントが`Deal`を送ると，サーバーが`Deal`を返す: `{uri, cards:[{idx,cardId,isSelf,pos,to}...], idxChangeSeed, oppoIdxChangeSeed}`．サーバーが先に送ると，クライアントでマリガンが始まらない
 7. クライアントが`Swap`を送ると，サーバーが引き直したカードを`Swap`で返す．両者の`Swap`が済むと，サーバーが両者に`Ready`を送る
+
+### メッセージの番号
+
+クライアントはメッセージを`playSeq`の順に1つずつ処理し，番号が抜けていると先へ進みません．ルームの画面やカードの一覧を読み込んでいる間は，番号付きのメッセージは後回しにし，番号の無いものは捨てます．番号は次のように付けます．
+
+- `RoomCreate`，`RoomEntry`，`Reenter`への応答を1とし，試合が始まってもそのまま数える．これより前に番号付きのメッセージがあると，クライアントは入室の応答を処理できずにタイムアウトする
+- `InitNetwork`には付けない．クライアントは処理しても番号を数えないため，付けると後のメッセージがすべて止まる
+- `BattleStart`には付けない
+- 対戦中のクライアントへ送るルームのメッセージには付けない．クライアントは番号を数えずに捨てる
+
+### 再接続
+
+クライアントは，サーバーの応答が5秒間無いと接続を切り，すぐに接続し直します．`InitNetwork`は送り直さず，連番も続きから使います．切れる前後のメッセージは双方で失われるため，次の値を使って送り直します．
+
+- `currentSeq` (クライアントが`alive`で送る): 途切れずに受信した最後の`playSeq`．サーバーがこれより後のメッセージを同じ`playSeq`で送り直すと，クライアントは受信済みのものを捨てて続きを処理する
+- `clientPubSeq`と`reqResend:1` (サーバーが`alive`で返す): サーバーが最後に受信した`pubSeq`と，再送の要求．クライアントは，前の送信から3秒以上経っていれば，これより後のメッセージを送り直す
+
+クライアントは，ACKが3秒以内に届かないと次のメッセージを送らず，再送を要求されるまで待ち続けます．そのため，同じ`pubSeq`のメッセージが2回届くことがあります．
+
+ルームのクライアントは，`alive`の`ocs`に応じて次のように動きます．
+
+- `WAITING`，`OFFLINE`: 相手の欄に切断の印を出す
+- `TIMEOUT`: 相手がいなくなったとみなす．オーナーは`Kick`を送ってから`force_kick_room`を呼び，ビジターは`ForceRelease`を送ってから`force_release_room`を呼ぶ
+
+サーバーの応答が180秒間無いと，クライアントはルームから退室します．
 
 ### `Matched`と`BattleStart`の必須項目
 
@@ -231,6 +256,8 @@ WebSocketのアップグレード要求のHTTPヘッダで送られます．同�
 | `101` | 全体のメンテナンス |
 | `204` | バージョンエラー |
 | `308` | 課金の検証エラー |
+| `1751` | 入力した番号のルームが無い |
+| `1752` | ルームが満員 |
 | `1754` | ルーム数が上限に達している |
 | `2000`〜`2999` | 機能ごとのメンテナンス |
 | `30001`，`30213` (Node) | タイトルへ戻る |
@@ -250,7 +277,7 @@ sequenceDiagram
     C->>A: 3. open_room/create_room
     A-->>C: 4. room_id, node_server_url
     Note over C,N: node_server_urlのアドレスに接続する
-    C->>N: 5. Socket.IO接続 (viewer_id)
+    C->>N: 5. Socket.IO接続 (viewerId)
     N-->>C: 6. InitNetwork
     loop ターンの進行
         C->>N: 7. emit "msg" (uri=TurnStart, encryptForNode)
@@ -258,13 +285,13 @@ sequenceDiagram
     end
 ```
 
-ペイロードの変換の順序は次のとおりです．
+ペイロードは次の順に変換します．
 
 - API: `object -> JSON -> MessagePack -> AES (末尾に鍵) -> HTTP body`
 - Node: `object -> JSON -> AES (先頭に鍵) -> MessagePack(string) -> socket.emit`
 
 ## 記載していない項目
 
-- `load/index`の`card_master_hash` (クライアントは`CARD_MASTER_HASH`で送り返す) の，公式サーバーでの生成方法と検証の有無 (未解明)
+- 公式サーバーでの`load/index`の`card_master_hash`の生成方法と，クライアントが`CARD_MASTER_HASH`で送り返した値を検証していたかどうか (未解明)
 - 復帰のエンドポイント (`open_room/get_recovery_params`，`battle/get_recovery_params`) の仕様 (OpenVerseは未対応)
 - マリガンより後のメッセージ (TurnStart，PlayActions，TurnEndActions，TurnEnd，Judge，BattleFinishなど) の項目

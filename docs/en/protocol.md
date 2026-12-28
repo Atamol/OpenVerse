@@ -67,7 +67,7 @@ These are set in `Wizard.SetUp.InitFrameWorkSettings`.
 
 The client authenticates with a Steam session ticket and sends `viewer_id`, `steam_id` and `steam_session_ticket` in `PostParams`. OpenVerse doesn't validate the ticket and only issues a `viewer_id`.
 
-A client without a `viewer_id` calls `tool/signup` and reads `viewer_id`, `short_udid` and `udid` (the same value it sent) from `data_headers` in the response.
+A client without a `viewer_id` calls `tool/signup` and reads `viewer_id`, `short_udid` and `udid` (the same value it sent) from `data_headers` in the response. OpenVerse derives a nine-digit `viewer_id` from the `UDID`, so a client gets the same one from every server.
 
 ## Request headers (`NetworkTask.PrepareHeaders`)
 
@@ -90,8 +90,6 @@ The endpoints for startup, auth and payment are in `CuteNetworkDefine.ApiUrlList
 
 `tool/signup`, `check/special_title`, `check/game_start`, `account/*`, `payment/*`, `payment_pc/*`
 
-The deck, single-player and room match APIs are in the sections below.
-
 ## Deck API
 
 The values of `deck_format` are `0=All, 1=Rotation, 2=Unlimited, 3=PreRotation, 4=Crossover, 5=MyRotation, 10=TwoPick, 20=Sealed, 31=Hof, 33=Windfall, 39=Avatar`. The client's own enum uses different numbers, and `FormatConvertApi` converts between them.
@@ -106,7 +104,7 @@ The values of `deck_format` are `0=All, 1=Rotation, 2=Unlimited, 3=PreRotation, 
 | `deck/update_leader_skin` | `deck_no, leader_skin_id, deck_format` | `data.user_deck` |
 | `deck/update_order` | `deck_order:int[], deck_format` | the updated `user_deck_*` |
 | `deck/delete_deck_list` | `deck_no_list:int[], deck_format` | the updated `user_deck_*` |
-| `auto_deck/create` | `deck_format, class_id, chosen_card_ids, tournament_id, rotation_id` | `data:[int...]` (array of card ids) |
+| `auto_deck/create` | `deck_format, class_id, chosen_card_ids, tournament_id, rotation_id` | `data:[int...]` (card ids of the whole deck, including `chosen_card_ids`) |
 
 - A deck's required keys are `deck_name` (string), `class_id` (int, 1 to 8) and `card_id_array` (int[]). The rest are optional
 - The client checks the deckbuilding rules, and the server returns `restricted_card_exists` and `maintenance_card_list`
@@ -136,6 +134,7 @@ The API for CP battles (practice) and the page that shows top tournament decks. 
 | `open_room/create_room` | create a room (owner) | `data.room_id` (5-digit numeric string), `data.node_server_url`, `data.is_invitation_user:bool` (required up to here), `data.battle_id` |
 | `open_room/enter_room` | enter (visitor) | `data.result_reason:int` (0=success), `data.oppo_info.{oppoId,battlePoint,degreeId,emblemId,country_code,rank,max_rank,userName,isOfficial}`, `data.node_server_url`, `data.is_friend:int`, `data.guild_id/oppo_guild_id`, `data.battle_type:int`, `data.deck_format:int` (all required when `result_reason` is 0) |
 | `open_room/leave_room` | leave (visitor) | `data.result_reason`, `data.room_result:int(1=OK)` |
+| `open_room/kick_room`, `open_room/force_kick_room` | remove the visitor (owner). The second is for a visitor who lost the connection | `data.room_result:int(1=OK)` |
 | `open_room/close_room` | close the room (owner) | `result_code` only |
 | `open_room/force_release_room` | close a room whose owner has disconnected (visitor) | `data.room_result:int(1=OK)`. On anything but `1` the client retries every 10 seconds |
 | `open_room/initialize_room_battle` | get the state when returning to the room after a battle | `data.battle_id`, `data.my_battle_result:{}`, `data.opponent_battle_result:{}`, `data.used_deck:int`, `data.is_settled:int` |
@@ -144,6 +143,7 @@ The API for CP battles (practice) and the page that shows top tournament decks. 
 | `open_room/ban_deck` | pick the banned deck | `result_code` only |
 
 - The server assigns `room_id`
+- `enter_room` returns result code `1751` when there is no room with that number, and `1752` when it has another visitor
 - `node_server_url` is `host:port` without a scheme (for example `127.0.0.1:3001`), and the client puts `ws://` in front
 - The socket message `RoomEntry` tells a player that the other one has entered
 - If the result of `RoomCreate` or `RoomEntry` doesn't arrive within 10 seconds, the client treats it as a timeout
@@ -180,7 +180,7 @@ Sent as HTTP headers on the WebSocket upgrade request. The same values are in th
 | `msg` | client to server | normal messages. The payload is `MessagePack(CryptAES.encryptForNode(JSON(...)))`, and the server returns `pubSeq` (int) in the ACK |
 | `hand` | client to server | hand actions (touch / select_skill / select_object / turn_end_ready / slide). The payload is `MessagePack(JSON([...]))`, not encrypted. For slide and select_skill the 4th element is `pubSeq`, and the server returns it in the ACK |
 | `synchronize` | server to client | normal messages from the server. `uri` tells them apart |
-| `alive` | both ways | heartbeat (Gungnir). Starts once `InitNetwork` succeeds. The server returns the client's own state in `scs` and the opponent's in `ocs` (`ONLINE`, `WAITING`, `OFFLINE`, `TIMEOUT`) |
+| `alive` | both ways | heartbeat (Gungnir). Starts once `InitNetwork` succeeds, and the client sends one every 5 seconds. The server returns the client's own state in `scs` and the opponent's in `ocs` (`ONLINE`, `WAITING`, `OFFLINE`, `TIMEOUT`) |
 
 ### Common payload keys
 
@@ -189,7 +189,7 @@ Sent as HTTP headers on the WebSocket upgrade request. The same values are in th
 - `uuid:string`: `Certification.Udid`
 - `bid:string`: the `battle_id` after matching
 - `pubSeq:int`: sequence number of the messages the client sends (starts at 2, and messages that don't ask for an ACK have none)
-- `playSeq:int`: sequence number of the messages the server sends
+- `playSeq:int`: sequence number of the messages the server sends ([message numbers](#message-numbers))
 - `cat:int`: category (`1=battle, 2=matching, 3=room, 11=watch, 99=general`)
 
 ### Sequence after connect
@@ -197,10 +197,35 @@ Sent as HTTP headers on the WebSocket upgrade request. The same values are in th
 1. The client sends `InitNetwork` (cat:99) and the server sends `InitNetwork` back (the payload is optional)
 2. The owner sends `RoomCreate` and the visitor sends `RoomEntry` (cat:3), and the server returns `resultCode:1` in a message with the same `uri`
 3. Once both have picked a deck and sent `SetupComplete`, the server sends `RoomReady` to both
-4. Once both have called `open_room_battle/do_matching` and sent `InitRoomBattle` (cat:2), the server sends `Matched`: `{uri, bid, turnState:0|1, selfInfo, oppoInfo, selfDeck:[{idx,cardId}...], playSeq:2}`
+4. Once both have called `open_room_battle/do_matching` and sent `InitRoomBattle` (cat:2), the server sends `Matched`: `{uri, bid, turnState:0|1, selfInfo, oppoInfo, selfDeck:[{idx,cardId}...], playSeq}`
 5. Once both have sent `Loaded` (cat:1), the server sends `BattleStart` (no playSeq): `{uri, battleStartDate:<unix time in milliseconds>, selfInfo, oppoInfo}`
-6. The client sends `Deal` and the server returns `Deal` (playSeq:3): `{uri, cards:[{idx,cardId,isSelf,pos,to}...], idxChangeSeed, oppoIdxChangeSeed}`. If the server sends it first, the mulligan never starts on the client
+6. The client sends `Deal` and the server returns `Deal`: `{uri, cards:[{idx,cardId,isSelf,pos,to}...], idxChangeSeed, oppoIdxChangeSeed}`. If the server sends it first, the mulligan never starts on the client
 7. The client sends `Swap` and the server returns the redrawn cards in `Swap`. Once both are done, the server sends `Ready` to both
+
+### Message numbers
+
+The client handles messages one by one in the order of `playSeq`, and waits while a number is missing. While it loads the room or a card list, it keeps numbered messages for later and drops messages without a number. Numbers are given like this:
+
+- the answer to `RoomCreate`, `RoomEntry` or `Reenter` is 1, and the count goes on during the match. If a numbered message comes before it, the client can't process the answer and times out
+- `InitNetwork` has none. The client handles it without counting it, so a number there would hold up everything after it
+- `BattleStart` has none
+- room messages to a client that is in a match have none, since the client drops them without counting them
+
+### Reconnecting
+
+When the server doesn't answer for 5 seconds, the client closes the connection and opens a new one right away. It doesn't send `InitNetwork` again and keeps counting its messages where it was. Messages sent around the disconnect are lost on both sides, and these values are used to resend them:
+
+- `currentSeq` (from the client, in `alive`): the last `playSeq` it received without a gap. When the server sends everything after it again with the same `playSeq`, the client drops what it already has and goes on
+- `clientPubSeq` and `reqResend:1` (from the server, in `alive`): the last `pubSeq` it received, and a request to send again. The client sends everything after it again if its last message is at least 3 seconds old
+
+A client that doesn't get an ACK within 3 seconds stops sending and waits until it is asked to send again. This means that a message with the same `pubSeq` can arrive twice.
+
+In a room, the client acts on `ocs` in `alive`:
+
+- `WAITING`, `OFFLINE`: it marks the opponent as disconnected
+- `TIMEOUT`: the opponent is gone. The owner sends `Kick` and calls `force_kick_room`, the visitor sends `ForceRelease` and calls `force_release_room`
+
+A client that gets no response from the server for 180 seconds leaves the room.
 
 ### Required keys in `Matched` and `BattleStart`
 
@@ -231,6 +256,8 @@ Only the main ones are listed.
 | `101` | maintenance of the whole service |
 | `204` | version error |
 | `308` | payment validation error |
+| `1751` | no room with that number |
+| `1752` | the room is full |
 | `1754` | the room limit has been reached |
 | `2000` to `2999` | maintenance of a single feature |
 | `30001`, `30213` (Node) | back to the title screen |
@@ -250,7 +277,7 @@ sequenceDiagram
     C->>A: 3. open_room/create_room
     A-->>C: 4. room_id, node_server_url
     Note over C,N: connects to the address in node_server_url
-    C->>N: 5. Socket.IO connect (viewer_id)
+    C->>N: 5. Socket.IO connect (viewerId)
     N-->>C: 6. InitNetwork
     loop turn progression
         C->>N: 7. emit "msg" (uri=TurnStart, encryptForNode)
