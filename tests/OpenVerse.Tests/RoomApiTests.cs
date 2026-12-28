@@ -27,18 +27,25 @@ public class RoomApiTests : IClassFixture<RoomApiTests.Fixture>
 
     public RoomApiTests(Fixture f) => _c = f.CreateClient();
 
-    async Task<JsonElement> Call(string path, object req, string udid)
+    async Task<JsonElement> Call(string path, object req, string udid, string? host = null) =>
+        (await Answer(path, req, udid, host)).GetProperty("data");
+
+    async Task<int> Code(string path, object req, string udid) =>
+        (await Answer(path, req, udid)).GetProperty("data_headers").GetProperty("result_code").GetInt32();
+
+    async Task<JsonElement> Answer(string path, object req, string udid, string? host = null)
     {
         var reqJson = JsonSerializer.Serialize(req);
         var body = WireCrypto.EncryptApi(MessagePackSerializer.ConvertFromJson(reqJson), udid, RandomNumberGenerator.GetBytes(32));
         var msg = new HttpRequestMessage(HttpMethod.Post, path);
         msg.Headers.Add("udid", udid);
+        if (host is not null) msg.Headers.Host = host;
         msg.Content = new ByteArrayContent(body);
         var res = await _c.SendAsync(msg);
         res.EnsureSuccessStatusCode();
         var text = await res.Content.ReadAsStringAsync();
         var back = MessagePackSerializer.ConvertToJson(WireCrypto.DecryptApi(Convert.FromBase64String(text), udid));
-        return JsonDocument.Parse(back).RootElement.GetProperty("data");
+        return JsonDocument.Parse(back).RootElement;
     }
 
     [Fact]
@@ -58,6 +65,19 @@ public class RoomApiTests : IClassFixture<RoomApiTests.Fixture>
         Assert.Matches(@"^\d{5}$", data.GetProperty("room_id").GetString()!);
         Assert.NotEmpty(data.GetProperty("battle_id").GetString()!);
         Assert.NotEmpty(data.GetProperty("node_server_url").GetString()!);
+    }
+
+    // The owner is on the host and the visitor is not, so one address can't work for both
+    [Fact]
+    public async Task EveryoneIsSentBackToTheAddressTheyCameIn()
+    {
+        var (owner, visitor) = ($"{Guid.NewGuid():N}", $"{Guid.NewGuid():N}");
+        var room = await Call("/shadowverse/open_room/create_room", new { battle_type = 1 }, owner, "127.0.0.1:3001");
+        Assert.Equal("127.0.0.1:3001", room.GetProperty("node_server_url").GetString());
+        var entered = await Call("/shadowverse/open_room/enter_room", new { room_id = room.GetProperty("room_id").GetString() }, visitor, "a-host.example:4000");
+        Assert.Equal("a-host.example:4000", entered.GetProperty("node_server_url").GetString());
+        Assert.Equal("127.0.0.1:3001", (await Call("/shadowverse/open_room_battle/do_matching", new { }, owner, "127.0.0.1:3001")).GetProperty("node_server_url").GetString());
+        Assert.Equal("a-host.example:4000", (await Call("/shadowverse/open_room_battle/do_matching", new { }, visitor, "a-host.example:4000")).GetProperty("node_server_url").GetString());
     }
 
     [Fact]
@@ -82,9 +102,7 @@ public class RoomApiTests : IClassFixture<RoomApiTests.Fixture>
     [Fact]
     public async Task EnterMissingRoomReturnsError()
     {
-        var udid = $"{Guid.NewGuid():N}";
-        var data = await Call("/shadowverse/open_room/enter_room", new { room_id = "00000" }, udid);
-        Assert.NotEqual(0, data.GetProperty("result_reason").GetInt32());
+        Assert.Equal(1751, await Code("/shadowverse/open_room/enter_room", new { room_id = "00000" }, $"{Guid.NewGuid():N}"));
     }
 
     [Fact]
@@ -98,8 +116,7 @@ public class RoomApiTests : IClassFixture<RoomApiTests.Fixture>
         }, ownerUdid);
         var roomId = created.GetProperty("room_id").GetString();
         await Call("/shadowverse/open_room/close_room", new { }, ownerUdid);
-        var entered = await Call("/shadowverse/open_room/enter_room", new { room_id = roomId }, $"{Guid.NewGuid():N}");
-        Assert.NotEqual(0, entered.GetProperty("result_reason").GetInt32());
+        Assert.Equal(1751, await Code("/shadowverse/open_room/enter_room", new { room_id = roomId }, $"{Guid.NewGuid():N}"));
     }
 
     [Fact]

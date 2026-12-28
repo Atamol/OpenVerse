@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using OpenVerse.Api;
+using OpenVerse.Battle;
 using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
@@ -10,10 +11,12 @@ public class RoomLimitTests : IDisposable
     readonly string _db = Path.Combine(Path.GetTempPath(), $"ov-limit-{Guid.NewGuid():N}.db");
     readonly RoomStore _rooms = new();
     readonly RoomHandler _handler;
+    readonly HashSet<(string Room, string Player)> _seats = [];
     BattleRooms? _battle;
 
     public RoomLimitTests() =>
-        _handler = new RoomHandler(_rooms, new UserStore(), new DeckStore(_db), new BattleDeckStore(_db), () => _battle);
+        _handler = new RoomHandler(_rooms, new UserStore(), new DeckStore(_db).Get, new BattleDeckStore(_db), () => _battle,
+            (room, player) => _seats.Contains((room, player)));
 
     public void Dispose()
     {
@@ -32,6 +35,10 @@ public class RoomLimitTests : IDisposable
     static void Age(Room r, int ms) =>
         typeof(Room).GetField("<CreatedAt>k__BackingField", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .SetValue(r, Environment.TickCount64 - ms);
+
+    int Enter(string player, string room) => Ask(player, "enter_room", room);
+    int Ask(string player, string what, string room = "") =>
+        _handler.Handle($"/shadowverse/open_room/{what}", $$"""{"room_id":"{{room}}"}""", Udid(player)).ResultCode;
 
     [Fact]
     public void AFullMachineTurnsTheNextRoomAwayWithTheClientsOwnMessage()
@@ -103,6 +110,71 @@ public class RoomLimitTests : IDisposable
         var (rc, room) = Create("a");
         Assert.Equal(1, rc);
         Assert.Equal(room, Assert.Single(_rooms.All).RoomId);
+    }
+
+    [Fact]
+    public void AThirdPlayerIsTurnedAway()
+    {
+        var room = Create("a").Room!;
+        Assert.Equal(1, Enter("b", room));
+        Assert.Equal(RoomHandler.RoomFull, Enter("c", room));
+        Assert.Equal(1, Enter("b", room));
+
+        // A client gets a minute to connect. After that only an open connection keeps the seat
+        _rooms.Get(room)!.EnteredAt -= 600_000;
+        _seats.Add((room, Udid("b")));
+        Assert.Equal(RoomHandler.RoomFull, Enter("c", room));
+        _seats.Clear();
+        Assert.Equal(1, Enter("c", room));
+        Assert.Equal(RoomHandler.RoomFull, Enter("b", room));
+    }
+
+    [Theory]
+    [InlineData("b", "leave_room")]
+    [InlineData("a", "kick_room")]
+    [InlineData("a", "force_kick_room")]
+    public void AVisitorWhoIsGoneMakesRoom(string player, string what)
+    {
+        var room = Create("a").Room!;
+        Enter("b", room);
+        _seats.Add((room, Udid("b")));
+        Assert.Equal(1, Ask(player, what, room));
+        Assert.Equal(1, Enter("c", room));
+        // b's leave_room can arrive after c already has the seat
+        Ask("b", "leave_room", room);
+        Assert.Equal(Udid("c"), _rooms.Get(room)!.VisitorUdid);
+    }
+
+    [Fact]
+    public void AWrongNumberGetsTheClientsOwnMessage()
+    {
+        Assert.Equal(RoomHandler.NoSuchRoom, Enter("b", "00000"));
+        var room = Create("a").Room!;
+        Ask("a", "close_room");
+        Assert.Equal(RoomHandler.NoSuchRoom, Enter("b", room));
+    }
+
+    [Fact]
+    public void TheVisitorOfAnOwnerWhoIsGoneClosesTheRoom()
+    {
+        var room = Create("a").Room!;
+        Enter("b", room);
+        Assert.Equal(1, Ask("b", "force_release_room"));
+        Assert.Empty(_rooms.All);
+    }
+
+    // FindByUser would hand the player's next deck to the room they were in before
+    [Fact]
+    public void APlayerIsInOneRoomOnly()
+    {
+        var first = Create("a").Room!;
+        var second = Create("b").Room!;
+        Enter("c", first);
+        Enter("c", second);
+        Assert.Null(_rooms.Get(first)!.VisitorUdid);
+        Ask("c", "leave_room", second);
+        Enter("a", second);
+        Assert.Null(_rooms.Get(first));
     }
 
     [Fact]

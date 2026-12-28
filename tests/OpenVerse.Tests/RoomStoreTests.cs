@@ -53,7 +53,9 @@ public class RoomStoreTests
         var s = new RoomStore();
         var r = s.Create("o", 1, 1, 1, 0, false, false);
         s.Enter("v", r.RoomId);
-        s.Leave(r.RoomId);
+        s.Leave(r.RoomId, "somebody else");
+        Assert.Equal("v", r.VisitorUdid);
+        s.Leave(r.RoomId, "v");
         Assert.Null(s.Get(r.RoomId)!.VisitorUdid);
     }
 }
