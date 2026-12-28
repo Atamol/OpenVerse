@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+  if [ -n "$2" ]; then
+    systemctl try-restart openverse.service || true
+  fi
+fi

@@ -1,0 +1,34 @@
+<Project DefaultTargets="Publish">
+
+  <PropertyGroup>
+    <Shared>Configuration=Release;SelfContained=true;DebugType=none</Shared>
+    <Server>..\src\OpenVerse.Api\OpenVerse.Api.csproj</Server>
+    <Command>..\tools\OpenVerse.Command\OpenVerse.Command.csproj</Command>
+    <Windows>..\tools\OpenVerse.Launcher\OpenVerse.Launcher.csproj;..\tools\OpenVerse.Decker\OpenVerse.Decker.csproj</Windows>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Program Include="$(Server);$(Windows)">
+      <AdditionalProperties>RuntimeIdentifier=win-x64;PublishDir=$(Out)\windows\%(Filename)\</AdditionalProperties>
+    </Program>
+    <Program Include="$(Server);$(Command)">
+      <AdditionalProperties>RuntimeIdentifier=linux-x64;PublishDir=$(Out)\linux\%(Filename)\</AdditionalProperties>
+    </Program>
+  </ItemGroup>
+
+  <Target Name="Restore">
+    <MSBuild Projects="$(Server)" Targets="Restore" Properties="$(Shared);RuntimeIdentifier=win-x64;RuntimeIdentifiers=linux-x64" />
+    <MSBuild Projects="$(Windows)" Targets="Restore" Properties="$(Shared);RuntimeIdentifier=win-x64" />
+    <MSBuild Projects="$(Command)" Targets="Restore" Properties="$(Shared);RuntimeIdentifier=linux-x64" />
+    <MSBuild Projects="installer.csproj" Targets="Restore" />
+  </Target>
+
+  <Target Name="BuildShared">
+    <MSBuild Projects="$(Server)" Targets="ResolveProjectReferences" Properties="$(Shared);RuntimeIdentifier=win-x64" />
+  </Target>
+
+  <Target Name="Publish" DependsOnTargets="BuildShared">
+    <MSBuild Projects="@(Program)" Targets="Publish" Properties="$(Shared)" BuildInParallel="true" />
+  </Target>
+
+</Project>

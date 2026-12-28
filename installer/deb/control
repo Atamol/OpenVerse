@@ -1,0 +1,12 @@
+Package: openverse
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Atamol <Atamol@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: libc6, libgcc-s1, libstdc++6, libssl3t64 | libssl3, libicu78 | libicu76 | libicu74 | libicu72 | libicu70, ca-certificates
+Section: games
+Priority: optional
+Homepage: https://github.com/Atamol/OpenVerse
+Description: OpenVerse server
+ Runs an OpenVerse host without the Windows launcher. The card data and the
+ battle engine are not included and come from a PC that has the game.

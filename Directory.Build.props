@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <Version>0.5.0-alpha</Version>
+    <SatelliteResourceLanguages>ja</SatelliteResourceLanguages>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>OpenVerse</Product>
+    <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)=/_/</PathMap>
+  </PropertyGroup>
+</Project>

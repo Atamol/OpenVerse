@@ -9,6 +9,8 @@ Thumbs.db
 bin/
 obj/
 release/
+OpenVerse-Setup.exe
+openverse_amd64.deb
 OpenVerse.zip
 
 launcher.log
@@ -27,7 +29,6 @@ testdecks/
 tests/Shadowverse/
 
 src/OpenVerse.Engine/lib/
-graphify-out/
 
 openverse.cer
 openverse-setup.exe

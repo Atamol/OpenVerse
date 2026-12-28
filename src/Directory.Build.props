@@ -1,5 +1,7 @@
 <Project>
-  <!-- The client's assemblies cannot be redistributed. Set here because OpenVerse.EngineHost needs the path too -->
+  <Import Project="..\Directory.Build.props" />
+
+  <!-- The client's assemblies cannot be redistributed. The path is set here because OpenVerse.EngineHost needs it too -->
   <PropertyGroup>
     <EngineDir Condition="'$(EngineDir)' == '' and '$(OPENVERSE_ENGINE_DIR)' != ''">$(OPENVERSE_ENGINE_DIR)</EngineDir>
     <EngineDir Condition="'$(EngineDir)' == ''">$(MSBuildThisFileDirectory)OpenVerse.Engine\lib\</EngineDir>

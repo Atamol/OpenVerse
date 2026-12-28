@@ -1,0 +1,17 @@
+[Unit]
+Description=OpenVerse server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/lib/openverse/OpenVerse.Api
+Environment=OPENVERSE_PORT=3001
+Environment=OPENVERSE_DATA=/var/lib/openverse
+EnvironmentFile=-/etc/default/openverse
+DynamicUser=yes
+StateDirectory=openverse
+Restart=on-failure
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=multi-user.target
