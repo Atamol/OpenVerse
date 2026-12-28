@@ -245,7 +245,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
         }
         // The client allows one copy of itself at a time and leaves without a word when there is another
         if (DateTime.UtcNow - started < TimeSpan.FromSeconds(8))
-            throw new PlayerError(L("ゲームがすぐに終了しました．Steamにログインしているかと，ほかにShadowverseが起動していないかを確かめてください．",
+            throw new PlayerError(L("ゲームがすぐに終了しました．Steamにログインしているかと，他にShadowverseが起動していないかを確かめてください．",
                                     "The game closed right away. Check that you are signed in to Steam and that no other Shadowverse is open."));
     }
 

@@ -34,9 +34,9 @@ static class OldDecks
             {
                 (0, 0) => L("新しく移動するデッキはありませんでした．", "There were no new decks to move."),
                 (var mine, 0) => L($"デッキを{mine}個移動しました．", mine == 1 ? "Moved 1 deck." : $"Moved {mine} decks."),
-                (0, var others) => L($"自分のデッキはありませんでしたが，ほかのプレイヤーのデッキを{others}個移動しました．",
+                (0, var others) => L($"自分のデッキはありませんでしたが，他のプレイヤーのデッキを{others}個移動しました．",
                                         $"There were no decks of yours, but the ones of other players were moved ({others})."),
-                var (mine, others) => L($"デッキを{mine}個移動しました．ほかのプレイヤーのデッキも{others}個移動しました．",
+                var (mine, others) => L($"デッキを{mine}個移動しました．他のプレイヤーのデッキも{others}個移動しました．",
                                            $"Moved {(mine == 1 ? "1 deck" : $"{mine} decks")}, and also the ones of other players ({others})."),
             };
         }

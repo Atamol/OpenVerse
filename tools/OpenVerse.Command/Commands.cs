@@ -147,7 +147,7 @@ public sealed class Commands(Machine on)
     async Task<int> Start(string how = "start")
     {
         if (!Active && !on.Free(Port))
-            return Fail(L($"{Port}番は，ほかのプログラムが使っています．ポートを変えてから，もう一度動かしてください: sudo openverse config port 番号",
+            return Fail(L($"{Port}番は，他のプログラムが使っています．ポートを変えてから，もう一度動かしてください: sudo openverse config port 番号",
                 $"Port {Port} is taken by another program. Pick another one, then start again: sudo openverse config port NUMBER"));
         if (on.Run("systemctl", "enable", "--quiet", Unit) != 0 || on.Run("systemctl", how, Unit) != 0) return 1;
         return Describe(await Answer(on.Patience));
@@ -206,7 +206,7 @@ public sealed class Commands(Machine on)
         if (clean != _settings.Get(setting))
         {
             if (setting == Settings.All[0] && !on.Free(int.Parse(clean)))
-                return Fail(L($"{clean}番は，ほかのプログラムが使っています．", $"Port {clean} is taken by another program."));
+                return Fail(L($"{clean}番は，他のプログラムが使っています．", $"Port {clean} is taken by another program."));
             if (!await MayCutOff()) return 1;
             _settings.Set(setting, clean);
         }

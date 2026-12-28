@@ -65,7 +65,7 @@
 | `https://shadowverse.akamaized.net/` (CDN) | `http://<アセットの配信元>/` |
 | `wss://` (対戦) | `ws://` |
 
-接続先のほかに，カード一覧の表示も変えます (`ClientPatch`)．
+接続先の他に，カード一覧の表示も変えます (`ClientPatch`)．
 
 - デッキ編集などのカード一覧に，所持している特殊カードを表示しない
 - アンリミテッド解放がオンの場合は，デッキ編集に全クラスのカードを表示する ([unlock.md](unlock.md#全クラスのカード))
@@ -134,7 +134,7 @@ Windowsで`openverse.db`が無い場合は，0.3.0から0.4.0の保存先 (`%USE
 | `OPENVERSE_DATA` | `%LOCALAPPDATA%\OpenVerse` | 上記のデータの保存先 |
 | `OPENVERSE_DECK_DB` | 上記の`openverse.db` | デッキの保存先 |
 | `OPENVERSE_BUNDLE_DIR` | ゲームのデータフォルダ | 配信するアセットの場所 |
-| `OPENVERSE_ASSETS_ONLY` | なし | `1`にすると，そのPCにだけアセットを配信し，ほかの機能は動かさない |
+| `OPENVERSE_ASSETS_ONLY` | なし | `1`にすると，そのPCにだけアセットを配信し，他の機能は動かさない |
 | `OPENVERSE_ASSET_FALLBACK` | なし | そのPCに無いアセットの取得元 (`http://host:port`) |
 | `OPENVERSE_NAME` | Steamの名前 | ホストのプレイヤーの名前 |
 | `OPENVERSE_NODE_URL` | なし | バトルサーバーのアドレス (`host:port`)．トンネル経由などでAPIのアドレスと違うときに指定する |
@@ -148,7 +148,7 @@ Linuxのパッケージでは，`openverse`コマンドで次の設定を変え�
 | `battle-address` | `OPENVERSE_NODE_URL` | `none` | `host:port` |
 | `log-frames` | `OPENVERSE_LOG_FRAMES` | `off` | `on`にすると，対戦のメッセージをすべてログに残す |
 
-ほかの変数は，`/etc/default/openverse`に`変数=値`の行を書き加え，`sudo openverse restart`で反映します．サービスが書き込めるのは`/var/lib/openverse`だけなので，`OPENVERSE_DATA`と`OPENVERSE_DECK_DB`は変えられません．
+他の変数は，`/etc/default/openverse`に`変数=値`の行を書き加え，`sudo openverse restart`で反映します．サービスが書き込めるのは`/var/lib/openverse`だけなので，`OPENVERSE_DATA`と`OPENVERSE_DECK_DB`は変えられません．
 
 `openverse status`は，`GET /openverse/status`から，起動した時刻，使用中のルームの数と上限，メモリの使用量，エンジンが動いているかを読みます．このエンドポイントは，同じマシンから`127.0.0.1`宛てに送られたリクエストにだけ応答します．
 

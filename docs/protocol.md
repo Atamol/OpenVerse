@@ -106,7 +106,7 @@ Steam版Shadowverseのクライアントがサーバーとやり取りする通�
 | `deck/delete_deck_list` | `deck_no_list:int[], deck_format` | 更新後の`user_deck_*` |
 | `auto_deck/create` | `deck_format, class_id, chosen_card_ids, tournament_id, rotation_id` | `data:[int...]` (`chosen_card_ids`を含む，デッキ全体のカードID) |
 
-- デッキの必須項目は`deck_name` (string)，`class_id` (int，1〜8)，`card_id_array` (int[]) で，ほかは省略できる
+- デッキの必須項目は`deck_name` (string)，`class_id` (int，1〜8)，`card_id_array` (int[]) で，他は省略できる
 - 構築ルールはクライアントが判定し，サーバーは`restricted_card_exists`と`maintenance_card_list`を返す
 - OpenVerseは全カードを所持扱いにするため，所持しているかどうかを判定しない
 - デッキの共有 (`deck_code` / `deck`) の通信先は，公式ではDeckBuilderのホスト，OpenVerseではAPIサーバーになる．この通信は暗号化されない (`encrypt=false`)
@@ -143,7 +143,7 @@ CP対戦 (練習戦) と大会上位デッキ紹介のAPIです．対戦とAIは
 | `open_room/ban_deck` | 禁止デッキの選択 | `result_code`のみ |
 
 - `room_id`はサーバーが割り当てる
-- `enter_room`は，その番号のルームが無い場合に結果コード`1751`，ほかのビジターがいる場合に`1752`を返す
+- `enter_room`は，その番号のルームが無い場合に結果コード`1751`，他のビジターがいる場合に`1752`を返す
 - `node_server_url`はスキームを除いた`host:port` (例: `127.0.0.1:3001`) で，クライアントが先頭に`ws://`を付ける
 - 相手の入室は，Socketの`RoomEntry`で通知される
 - `RoomCreate`と`RoomEntry`の結果が10秒以内に届かない場合，クライアントはタイムアウトとして扱う
@@ -155,7 +155,7 @@ CP対戦 (練習戦) と大会上位デッキ紹介のAPIです．対戦とAIは
 | `rotation_rank_battle/do_matching`，`unlimited_rank_battle/do_matching`，`crossover_rank_battle/do_matching` | ランクマッチ |
 | `open_room_battle/do_matching` | ルームマッチ |
 
-ほかの対戦形式にも，それぞれのパスがあります．クライアントは，ランクマッチではマッチングに成功するまで繰り返し呼び出しますが，ルームマッチでは繰り返しません．Responseには次の項目があります．
+他の対戦形式にも，それぞれのパスがあります．クライアントは，ランクマッチではマッチングに成功するまで繰り返し呼び出しますが，ルームマッチでは繰り返しません．Responseには次の項目があります．
 
 - `data.matching_state:int` (3004=SUCCEEDED，3007=SUCCEEDED_OWNER，3011=SUCCEEDED_AI)
 - `data.timeout_period:int`，`data.retry_period:int`，`data.node_server_url:string` (ルームマッチ以外で使い，成功前の応答でも必須)
