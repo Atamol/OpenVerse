@@ -57,15 +57,15 @@ public class PeerCheckTests
     }
 
     [Theory]
-    [InlineData("cemetery.5.buffs", "", "120441020:Skill_powerup:0", "K4 grave buffs")]
-    [InlineData("banish.5.buffs", "", "120441020:Skill_powerup:0", "K4 grave buffs")]
+    [InlineData("cemetery.5.buffs", "", "120441020:Skill_powerup:0", "grave buffs")]
+    [InlineData("banish.5.buffs", "", "120441020:Skill_powerup:0", "grave buffs")]
     [InlineData("cemetery.5.buffs", "120441020:Skill_powerup:0", "", "unexplained")]
-    [InlineData("hand.41.attach", "", "108131030:Skill_attach_skill/when_evolve", "K4 private attach")]
-    [InlineData("hand.41.skills", "Skill_none/none", "Skill_killer/when_change_inplay@108131030,Skill_none/none", "K4 private attach")]
-    [InlineData("hand.41.buffs.order", "", "108131030:Skill_attach_skill:1", "K4 private attach")]
+    [InlineData("hand.41.attach", "", "108131030:Skill_attach_skill/when_evolve", "private attach")]
+    [InlineData("hand.41.skills", "Skill_none/none", "Skill_killer/when_change_inplay@108131030,Skill_none/none", "private attach")]
+    [InlineData("hand.41.buffs.order", "", "108131030:Skill_attach_skill:1", "private attach")]
     [InlineData("hand.41.buffs", "", "120441020:Skill_attach_skill:1", "unexplained")]
     [InlineData("field.41.attach", "", "108131030:Skill_attach_skill/when_evolve", "unexplained")]
-    [InlineData("field.3.buffLifeCount", "2", "1", "K4 buffLifeCount")]
+    [InlineData("field.3.buffLifeCount", "2", "1", "buffLifeCount")]
     [InlineData("field.3.buffLifeCount", "1", "2", "unexplained")]
     [InlineData("hand.26.buffs.all", "124324010:Skill_cost_change:0,124324010:Skill_cost_change:0,124324010:Skill_cost_change:0",
                 "124324010:Skill_cost_change:0", "cost_change BuffInfo")]
@@ -78,8 +78,8 @@ public class PeerCheckTests
     public void AFusedCardsBuffsAreKnown()
     {
         var fused = PeerCheck.Facts.None with { Fused = [7] };
-        Assert.Equal("K4 fusion", Classify("hand.7.buffs", "", "120441020:Skill_powerup:0", fused));
-        Assert.Equal("K4 fusion", Classify("hand.7.buffCount", "0", "1", fused));
+        Assert.Equal("fusion", Classify("hand.7.buffs", "", "120441020:Skill_powerup:0", fused));
+        Assert.Equal("fusion", Classify("hand.7.buffCount", "0", "1", fused));
         Assert.Equal("unexplained", Classify("hand.7.atk", "1", "2", fused));
         Assert.Equal("unexplained", Classify("hand.8.buffCount", "0", "1", fused));
     }
@@ -93,8 +93,8 @@ public class PeerCheckTests
     [Fact]
     public void ACardThatChangedInHandIsKnownByItsId()
     {
-        Assert.Equal("N5 changed in hand", Nine("hand.9.id", Named(9, 222, null)));
-        Assert.Equal("N5 changed in hand", Nine("hand.9.cost", Named(9, 222, null)));
+        Assert.Equal("changed in hand", Nine("hand.9.id", Named(9, 222, null)));
+        Assert.Equal("changed in hand", Nine("hand.9.cost", Named(9, 222, null)));
         Assert.Equal("unexplained", Nine("hand.9.id", Named(9, 333, null)));
         Assert.Equal("unexplained", Nine("hand.9.cost", Named(9, 333, null)));
         Assert.Equal("unexplained", Nine("hand.9.id", null));
@@ -109,8 +109,8 @@ public class PeerCheckTests
         var named = Named(9, 222, null, message: 9);
         Assert.Equal("unexplained", Nine("hand.9.id", named));
         Assert.Equal("unexplained", Nine("hand.9.cost", named));
-        Assert.Equal("N5 changed in hand", Nine("hand.9.id", Turned(named, 9, 111, 9)));
-        Assert.Equal("N5 changed in hand", Nine("hand.9.cost", Turned(named, 9, 111, 9)));
+        Assert.Equal("changed in hand", Nine("hand.9.id", Turned(named, 9, 111, 9)));
+        Assert.Equal("changed in hand", Nine("hand.9.cost", Turned(named, 9, 111, 9)));
         Assert.Equal("unexplained", Nine("hand.9.id", Turned(named, 9, 333, 9)));
         Assert.Equal("unexplained", Nine("hand.9.id", Turned(named, 9, 111, 8)));
     }
@@ -155,14 +155,14 @@ public class PeerCheckTests
         {
             ["hand.14.life"] = "7", ["hand.14.buffs.all"] = $"{Gambein}:Skill_powerup:0,{Jo}:Skill_powerup:0", ["hand.14.atk"] = "1",
         };
-        Assert.Equal("N3 deck powerup", Classify("hand.14.life", "1", "7", null, own, seen));
-        Assert.Equal("N3 deck powerup", Classify("hand.14.buffs.all", own["hand.14.buffs.all"], seen["hand.14.buffs.all"], null, own, seen));
+        Assert.Equal("deck powerup", Classify("hand.14.life", "1", "7", null, own, seen));
+        Assert.Equal("deck powerup", Classify("hand.14.buffs.all", own["hand.14.buffs.all"], seen["hand.14.buffs.all"], null, own, seen));
         Assert.Equal("unexplained", Classify("hand.14.clan", "1", "2", null, own, seen));
 
         // A grave card keeps only its stated buffs
         var gone = new Dictionary<string, string> { ["banish.12.life"] = "4", ["banish.12.buffs"] = "" };
         var gotGone = new Dictionary<string, string> { ["banish.12.life"] = "7", ["banish.12.buffs"] = $"{Jo}:Skill_powerup:0" };
-        Assert.Equal("N3 deck powerup", Classify("banish.12.life", "4", "7", null, gone, gotGone));
+        Assert.Equal("deck powerup", Classify("banish.12.life", "4", "7", null, gone, gotGone));
 
         seen["hand.14.buffs.all"] += $",{Drake}:Skill_powerup:0";
         Assert.Equal("unexplained", Classify("hand.14.life", "1", "7", null, own, seen));
@@ -221,14 +221,14 @@ public class PeerCheckTests
         var seen = new Dictionary<string, string> { [key] = "0", ["field.6.buffs.all"] = "" };
         Assert.Equal("unexplained", Classify(key, "1", "0", null, own, seen));
         seen["field.6.buffs.all"] = own["field.6.buffs.all"];
-        Assert.Equal("K4 buffLifeCount", Classify(key, "1", "0", null, own, seen));
+        Assert.Equal("buffLifeCount", Classify(key, "1", "0", null, own, seen));
     }
 
     // GiveSkill files エレノア's token_draw reminder on its owner's side only
     [Theory]
     [InlineData("103311040:Skill_shield:0,121341020:Skill_attach_skill:1,129321020:Skill_token_draw:0",
-                "103311040:Skill_shield:0,121341020:Skill_attach_skill:1", "K4 individual-id reminder")]
-    [InlineData("129321020:Skill_summon_token:0", "", "K4 individual-id reminder")]
+                "103311040:Skill_shield:0,121341020:Skill_attach_skill:1", "individual-id reminder")]
+    [InlineData("129321020:Skill_summon_token:0", "", "individual-id reminder")]
     [InlineData("121341020:Skill_attach_skill:1", "121341020:Skill_attach_skill:1,129321020:Skill_token_draw:0", "unexplained")]
     [InlineData("129321020:Skill_token_draw:0,117211010:Skill_powerup:0", "", "unexplained")]
     public void AnIndividualIdReminderIsTheOwnersAlone(string own, string seen, string expected) =>
@@ -249,8 +249,8 @@ public class PeerCheckTests
 
         var own = new Dictionary<string, string> { ["hand.44.id"] = "900314030", ["hand.44.cost"] = "2" };
         var seen = new Dictionary<string, string> { ["hand.44.id"] = "900312010", ["hand.44.cost"] = "1" };
-        Assert.Equal("N5 changed in hand", Classify("hand.44.id", "900314030", "900312010", facts, own, seen));
-        Assert.Equal("N5 changed in hand", Classify("hand.44.cost", "2", "1", facts, own, seen));
+        Assert.Equal("changed in hand", Classify("hand.44.id", "900314030", "900312010", facts, own, seen));
+        Assert.Equal("changed in hand", Classify("hand.44.cost", "2", "1", facts, own, seen));
     }
 
     [Fact]
@@ -265,7 +265,7 @@ public class PeerCheckTests
 
         var own = new Dictionary<string, string> { ["hand.45.id"] = "900314030", ["hand.45.cost"] = "2" };
         var seen = new Dictionary<string, string> { ["hand.45.id"] = "900312010", ["hand.45.cost"] = "1" };
-        Assert.Equal("N5 changed in hand", Classify("hand.45.id", "900314030", "900312010", facts, own, seen));
+        Assert.Equal("changed in hand", Classify("hand.45.id", "900314030", "900312010", facts, own, seen));
         Assert.Equal("unexplained", Classify("hand.45.id", "900314030", "900312010", null, own, seen));
     }
 
@@ -279,7 +279,7 @@ public class PeerCheckTests
             PeerCheck.Classify(new PeerCheck.Diff("B", "hand.6.id", "100414020", "119424010"), own, seen, facts, Cards, 21,
                                Enumerable.Range(1, 20).ToHashSet(), b);
         var named = Named(6, 715424010, null, message: 21);
-        Assert.Equal("N5 changed in hand", Of(Turned(named, 6, 100414020, 21), bases));
+        Assert.Equal("changed in hand", Of(Turned(named, 6, 100414020, 21), bases));
         Assert.Equal("unexplained", Of(Turned(named, 6, 100414020, 21), null));
         Assert.Equal("unexplained", Of(Named(6, 715424010, null, message: 5), bases));
     }
@@ -354,7 +354,7 @@ public class PeerCheckBoardTests
     const BindingFlags MF = BindingFlags.NonPublic | BindingFlags.Instance;
     static readonly FieldInfo Mode = typeof(RelaySource).GetField("HandSourced", BindingFlags.NonPublic | BindingFlags.Static)!;
 
-    // This needs the real constructor for the queue a handoff's send lands in. The null socket is never touched
+    // A handoff sends a message through the session, so this needs the real constructor. With no link nothing goes out
     static Session Seat(SessionManager sessions, string id, string viewer)
     {
         var s = new Session(null!, Room, viewer);
@@ -425,7 +425,7 @@ public class PeerCheckBoardTests
         });
 
     static List<string> Dispatch(BattleHub hub, Session s, string uri, string json, MirrorPair pair) =>
-        Said(hub, pair, () => hub.Dispatch(s, uri, JsonNode.Parse(json), ackId: null).GetAwaiter().GetResult());
+        Said(hub, pair, () => hub.Dispatch(s, uri, JsonNode.Parse(json)).GetAwaiter().GetResult());
 
     static List<string> Said(BattleHub hub, MirrorPair pair, Action run)
     {
@@ -486,7 +486,7 @@ public class PeerCheckBoardTests
         var told = Relay(hub, owner, "PlayActions", Play1, pair,
                          d => d["knownList"]!.AsArray().Add(new JsonObject { ["idx"] = 2, ["cardId"] = Drake, ["isSelf"] = 0, ["is_open"] = 1 }));
         Assert.Contains($"[owner] PEER unexplained: owner's hand.2.id is {Filler}, the receiver's twin sees {Drake} (PlayActions #2)", told);
-        Assert.DoesNotContain(told, l => l.Contains("N5"));
+        Assert.DoesNotContain(told, l => l.Contains("changed in hand"));
     });
 
     [Fact]

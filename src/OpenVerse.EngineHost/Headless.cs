@@ -32,6 +32,29 @@ public static class Headless
         SeedToolbox();
         SeedMasterText();
         SeedSystemText();
+        try { LoadTables(); }
+        catch (Exception e) { Console.WriteLine("  Card tables not loaded: " + e.Message); }
+    }
+
+    static void LoadTables()
+    {
+        var dir = System.IO.Path.Combine(AppDomain.CurrentDomain.GetData("OpenVerse.GameDir") as string ?? "", "tables");
+        string[] Rows(string name)
+        {
+            var file = System.IO.Path.Combine(dir, name + ".csv");
+            return System.IO.File.Exists(file)
+                ? System.IO.File.ReadAllLines(file).Where(r => r.Length > 0).ToArray()
+                : new string[0];
+        }
+        System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<int>> Lists(string name) =>
+            Rows(name).Skip(1).Select(r => r.Split(',')).ToDictionary(r => int.Parse(r[0]), r => r[1].Split(':').Select(int.Parse).ToList());
+
+        var master = Wizard.Data.Master;
+        master.GleamingGemListMaster = Lists("gleaming_gem_list");
+        master.GleamingGemListV2Master = Lists("gleaming_gem_list_v2");
+        master.RadiantCrystalListMaster = Lists("radiant_crystal_list");
+        master.RadiantCrystalListV2Master = Lists("radiant_crystal_list_v2");
+        master.WhenPlayEffectKeywordMaster = Rows("when_play_effect_keyword_master").ToList();
     }
 
     static void SeedSystemText()

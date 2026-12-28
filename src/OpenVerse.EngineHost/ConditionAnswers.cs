@@ -16,7 +16,7 @@ public static class Answer
 
     public static List<string> LastTrace { get; private set; } = new List<string>();
 
-    // Not reentrant. HideFromHand lifts the played card out of its hand, so this runs on the shadow worker and never
+    // not reentrant. HideFromHand lifts the played card out of its hand, so this runs on the shadow worker and never
     // beside an ingest
     public static List<object> AnswerConditions(NetworkBattleManagerBase mgr, bool isSelfPlayer, int cardIdx, List<object> specs)
         => AnswerConditions(mgr, isSelfPlayer, cardIdx, specs, kept: null);
@@ -57,7 +57,7 @@ public static class Answer
         return rows;
     }
 
-    // Read as the skill fires, since the rest of the play can change the hand it counts
+    // read as the skill fires, since the rest of the play can change the hand it counts
     public static void Keep(SelfPlayMgr mgr, SkillBase skill, SkillConditionCheckerOption option)
     {
         var card = skill.SkillPrm.ownerCard;
@@ -297,8 +297,8 @@ public static class Answer
         return true;
     }
 
-    // The slot Number reads is what each call does (思わぬ躓き's damage=3), not how many calls there are. Not scaled, as
-    // ReplaceSkillCallCount installs the text verbatim. CallCountTextValue would be a past injected answer
+    // The slot Number reads is what each call does (思わぬ躓き's damage=3), not how many calls there are. The count is
+    // not scaled, as ReplaceSkillCallCount installs the text verbatim. CallCountTextValue would be a past injected answer
     static bool CallCountOf(NetworkBattleManagerBase mgr, BattleCardBase card, BattleCardBase played, SkillBase skill, out int value)
     {
         value = 0;

@@ -92,6 +92,58 @@ public class MirrorPoolTests
         Assert.Equal(0, pool.Rented);
     }
 
+    static void Hang(ShadowMirror board, ManualResetEventSlim until) =>
+        typeof(ShadowMirror).GetMethod("Post", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(board, [(Action)until.Wait]);
+
+    // Every message of the match waits for the answers, and the players' own clocks run on
+    [Fact]
+    public void AfterTwoUnansweredQuestionsNobodyWaitsForTheBoard()
+    {
+        if (Csv() is not { } csv) return;
+        using var pool = new MirrorPool(csv, cap: 1);
+        var pair = pool.Rent("room-1")!;
+        int[] deck = [.. Enumerable.Repeat(MirrorPair.Dummy, 40)];
+        pair.Begin(7, aFirst: true, deck, deck, [1, 2, 3], [1, 2, 3], _ => { });
+        Assert.True(pair.WaitIdle());
+        Assert.True(pair.A.TryBoard(out _));
+
+        using var until = new ManualResetEventSlim();
+        Hang(pair.A, until);
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.False(pair.Stuck);
+            Assert.False(pair.A.TryBoard(out _, timeoutMs: 50));
+        }
+        Assert.True(pair.Stuck);
+        var asked = System.Diagnostics.Stopwatch.StartNew();
+        Assert.False(pair.A.TryBoard(out _, timeoutMs: 20_000));
+        pair.A.CatchUp(20_000);
+        Assert.True(asked.ElapsedMilliseconds < 5000);
+
+        until.Set();
+        Assert.True(pair.WaitIdle());
+        Assert.False(pair.Stuck);
+        Assert.True(pair.A.TryBoard(out _));
+    }
+
+    [Fact]
+    public void APairThatHangsGoesToNobodyUntilItIsThrough()
+    {
+        if (Csv() is not { } csv) return;
+        using var pool = new MirrorPool(csv, cap: 1);
+        var pair = pool.Rent("room-1")!;
+        using var until = new ManualResetEventSlim();
+        Hang(pair.A, until);
+        for (var i = 0; i < 2; i++) pair.A.CatchUp(50);
+        pool.Release("room-1");
+        Assert.Null(pool.Rent("room-2"));
+
+        until.Set();
+        Assert.True(SpinWait.SpinUntil(() => pool.Rent("room-2") is not null, 20_000));
+        Assert.Same(pair, pool.Rent("room-2"));
+    }
+
     const long MB = 1L << 20;
 
     [Theory]
@@ -168,8 +220,8 @@ public class MirrorPoolTests
     [Fact]
     public void LinuxSaysWhatIsAvailableInKilobytes()
     {
-        Assert.Equal(7340032L * 1024, HostMemory.ParseMemInfo(["MemTotal:       16309460 kB", "MemFree:          200000 kB", "MemAvailable:    7340032 kB"]));
-        Assert.Null(HostMemory.ParseMemInfo(["MemTotal:       16309460 kB"]));
+        Assert.Equal(7340032L * 1024, HostMemory.ParseMemInfo(["MemTotal:       16000000 kB", "MemFree:          200000 kB", "MemAvailable:    7340032 kB"]));
+        Assert.Null(HostMemory.ParseMemInfo(["MemTotal:       16000000 kB"]));
         if (OperatingSystem.IsWindows()) Assert.True(HostMemory.Available() > 0);
     }
 

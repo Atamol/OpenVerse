@@ -15,7 +15,7 @@ public static class ClientBoard
         Deal(mgr, mgr.BattlePlayer, ownHand);
         Deal(mgr, mgr.BattleEnemy, enemyHand);
         Pump(mgr, null);
-        // As at the end of the mulligan, or the first TurnStart carries the opening draw
+        // as at the end of the mulligan, or the first TurnStart carries the opening draw
         mgr.ClearRegisterCardList();
         return Close(mgr, selfIdxSeed, oppoIdxSeed);
     }
@@ -50,6 +50,7 @@ public static class ClientBoard
         Headless.SeedInstance(mgr.BattleUIContainer, 2);
         mgr.BtlUIContainer = new UnityEngine.GameObject("BtlUI");
         mgr.BtlContainer = new UnityEngine.GameObject("Btl");
+        mgr.Battle3DContainer = new UnityEngine.GameObject("Battle3D");
         mgr.DetailMgr.DetailPanelControl = new HeadlessDetailPanelControl();
         HeadlessFix.Apply(mgr);
         // The relay stamps 0 on everything it relays after Ready

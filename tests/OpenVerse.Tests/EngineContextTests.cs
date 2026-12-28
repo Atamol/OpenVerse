@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using OpenVerse.Engine;
 
@@ -71,6 +72,42 @@ public class EngineContextTests
         hostB.GetMethod("Close", PubS)!.Invoke(null, [hB]);
     }
 
+    // One callback left on the UI is enough to keep a battle and everything in it alive
+    [Fact]
+    public void AFinishedBattleIsNotKept()
+    {
+        if (Csv() is not { } csv) return;
+        var (alc, host) = Instance("ENGINE-KEPT", csv);
+        var bmb = EngineOf(alc).GetType("BattleManagerBase")!;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        WeakReference Play(int seed)
+        {
+            var h = (int)host.GetMethod("Create", PubS)!.Invoke(null, [seed, true, Deck(), Deck(), new[] { 1, 2, 3 }, new[] { 1, 2, 3 }, 0, 0, 10, 10])!;
+            var battle = new WeakReference(Live(bmb));
+            host.GetMethod("Close", PubS)!.Invoke(null, [h]);
+            return battle;
+        }
+
+        var first = Play(7);
+        // The engine always holds on to its last battle
+        Play(8);
+        for (var i = 0; i < 3; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+        Assert.False(first.IsAlive);
+    }
+
+    // A few special cards draw from these lists, and playing one without them costs the mirror its board
+    [Fact]
+    public void TheEngineKnowsTheCardListsOfTheGame()
+    {
+        if (Csv() is not { } csv || !Directory.Exists(Path.Combine(AppContext.BaseDirectory, "tables"))) return;
+        var (alc, _) = Instance("ENGINE-TABLES", csv);
+        var master = EngineOf(alc).GetType("Wizard.Data")!.GetProperty("Master", PubS)!.GetValue(null)!;
+        foreach (var list in new[] { "GetGleamingGemList", "GetGleamingGemListV2Master", "GetRadiantCrystalList", "GetRadiantCrystalListV2Master" })
+            for (var clan = 1; clan <= 8; clan++)
+                Assert.NotEmpty((List<int>)master.GetType().GetMethod(list)!.Invoke(master, [clan])!);
+    }
+
     // On a null or a FileNotFoundException the binder quietly falls back to a copy in the Default context
     [Fact]
     public void TheResolverRefusesRatherThanFallingBackToDefault()
@@ -98,7 +135,6 @@ public class EngineContextTests
         Assert.Contains("summon_card", skill);
     }
 
-    // Too tight an allow-list gives each context a Dictionary<string, object> of its own
     [Fact]
     public void BclTypesStayUnifiedAcrossContexts()
     {

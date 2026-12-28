@@ -8,40 +8,43 @@ public sealed class BattleHub
 {
     readonly SessionManager _sessions;
     readonly BattleDeckStore _decks;
-    readonly Dictionary<string, Session> _turnOwner = new();
+    readonly ConcurrentDictionary<string, Session> _turnOwner = new();
     // who goes first (turnState 0), rolled once per battle. Matched and BattleStart must agree on it
-    readonly Dictionary<string, Session> _firstPlayer = new();
-    readonly Dictionary<string, int> _fieldId = new();
-    readonly Dictionary<string, int[]> _shuffled = new();
-    // Index -> cardId per session. Token idx restarts at 41 for each player, so each side keeps its own map
-    readonly Dictionary<string, Dictionary<int, int>> _ledger = new();
+    readonly ConcurrentDictionary<string, Session> _firstPlayer = new();
+    readonly ConcurrentDictionary<string, int> _fieldId = new();
+    readonly ConcurrentDictionary<string, int[]> _shuffled = new();
+    // index -> cardId per session. Token idx restarts at 41 for each player, so each side keeps its own map
+    readonly ConcurrentDictionary<string, Dictionary<int, int>> _ledger = new();
     // indices the ledger only knows as a copy of another card, which the client can state wrong
-    readonly Dictionary<string, HashSet<int>> _copied = new();
+    readonly ConcurrentDictionary<string, HashSet<int>> _copied = new();
     // The client moves a returned card to another deck slot off an XorShift seeded by idxChangeSeed and never sends the new
     // index, so the relay runs the same stream to keep _ledger right
-    readonly Dictionary<string, XorShift> _rng = new();
-    readonly Dictionary<string, int> _idxSeed = new();
-    readonly Dictionary<string, List<DeckCard>> _deck = new();
-    readonly Dictionary<string, List<DeckCard>> _addQueue = new();
-    readonly Dictionary<string, bool> _mulliganEnd = new();
-    readonly Dictionary<string, bool> _turnEndFlushed = new();
-    readonly Dictionary<string, bool> _finished = new();
-    readonly Dictionary<string, int> _finishCode = new();
-    readonly Dictionary<string, (int Owner, int Guest)> _roomWins = new();
+    readonly ConcurrentDictionary<string, XorShift> _rng = new();
+    readonly ConcurrentDictionary<string, int> _idxSeed = new();
+    readonly ConcurrentDictionary<string, List<DeckCard>> _deck = new();
+    readonly ConcurrentDictionary<string, List<DeckCard>> _addQueue = new();
+    readonly ConcurrentDictionary<string, bool> _mulliganEnd = new();
+    readonly ConcurrentDictionary<string, bool> _turnEndFlushed = new();
+    readonly ConcurrentDictionary<string, bool> _finished = new();
+    readonly ConcurrentDictionary<string, int> _finishCode = new();
+    readonly ConcurrentDictionary<string, (int Owner, int Guest)> _roomWins = new();
     // who sat where, by BattleId = the room. The client tears the battle socket down between games, so from game 2 on
     // the reconnect order is a race between two remote players and the seat cannot be read off it. RoomCreate's sender
     // is the owner by definition and RoomEntry's is the visitor, so pin it there and keep it for the room's lifetime
     readonly ConcurrentDictionary<string, string> _ownerViewer = new();
     readonly ConcurrentDictionary<string, string> _visitorViewer = new();
+    // the same by UDID, with an empty visitor after a kick
+    readonly ConcurrentDictionary<string, (string Owner, string Visitor)> _seats = new();
+    readonly ConcurrentDictionary<string, (string, string)> _lastMatch = new();
     readonly ConsistencyWatch _watch = new();
-    // A close runs on the dying socket's continuation, concurrently with the survivor's dispatch
+    // HoldVerdict's timer ends a battle outside its turn
     readonly object _finishLock = new();
 
     readonly Dictionary<int, int> _baseCardIds;
     readonly Dictionary<int, CardCost> _cardCosts;
     // only for a group alter that comes before the deck mirror exists. Otherwise blindness is per card (Unpriced)
-    readonly HashSet<string> _costBlind = new();
-    readonly Dictionary<string, HiddenCards> _hidden = new();
+    readonly ConcurrentDictionary<string, byte> _costBlind = new();
+    readonly ConcurrentDictionary<string, HiddenCards> _hidden = new();
 
     public BattleHub(SessionManager sessions, BattleDeckStore decks, Dictionary<int, int>? baseCardIds = null,
         Dictionary<int, CardCost>? cardCosts = null)
@@ -96,7 +99,19 @@ public sealed class BattleHub
         if (map.TryGetValue(s.BattleId, out var had) && had != s.ViewerId)
             Console.WriteLine($"[{s.Id}] seat {(isOwner ? "owner" : "visitor")} of room {s.BattleId} moved {had} -> {s.ViewerId}");
         map[s.BattleId] = s.ViewerId;
+        var device = s.Device ?? "";
+        _seats.AddOrUpdate(s.BattleId, isOwner ? (device, "") : ("", device),
+            (_, had) => isOwner ? (device, "") : had with { Visitor = device });
+        s.Entered = true;
     }
+
+    // A player who is still on the result screen can be thrown out or replaced meanwhile
+    bool LostSeat(Session s) =>
+        s.Device is { Length: > 0 } && _seats.TryGetValue(s.BattleId, out var seats)
+        && seats.Owner.Length > 0 && s.Device != seats.Owner && s.Device != seats.Visitor;
+
+    bool LastPeerLeft(Session s) =>
+        _lastMatch.TryGetValue(s.BattleId, out var m) && _sessions.HasLeft(s.BattleId, m.Item1 == s.Device ? m.Item2 : m.Item1);
 
     BattleDeck? DeckFor(Session s)
     {
@@ -110,15 +125,18 @@ public sealed class BattleHub
     // ledger, the boost table and the peer's playSeq counter, and the peer stocks by playSeq
     readonly ConcurrentDictionary<string, SemaphoreSlim> _turnstile = new();
 
-    public async Task Dispatch(Session s, string uri, JsonNode? payload, int? ackId)
+    public Task Dispatch(Session s, string uri, JsonNode? payload) => InTurn(s, () => DispatchInOrder(s, uri, payload));
+
+    async Task InTurn(Session s, Func<Task> work)
     {
         var gate = _turnstile.GetOrAdd(s.BattleId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
-        try { await DispatchInOrder(s, uri, payload, ackId); }
+        // The mirror can take seconds, and the pool has to answer pings. A client that hears nothing for five drops its line
+        try { await Task.Factory.StartNew(work, default, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap(); }
         finally { gate.Release(); }
     }
 
-    async Task DispatchInOrder(Session s, string uri, JsonNode? payload, int? ackId)
+    async Task DispatchInOrder(Session s, string uri, JsonNode? payload)
     {
         s.LastHeard = DateTimeOffset.UtcNow;
         var pubSeq = payload?["pubSeq"]?.GetValue<int>() ?? 0;
@@ -127,49 +145,44 @@ public sealed class BattleHub
             ? $" type={AsInt(pj["type"])} idx={px} card={LedgerFor(s).GetValueOrDefault(px)}"
             : "";
         Console.WriteLine($"[{s.Id}] recv {uri} (pubSeq={pubSeq}){what}");
+        if (uri == "Echo") s.LastEcho = s.LastHeard;
         switch (uri)
         {
             case "InitNetwork":
-                if (ackId is int i1) await s.SendAck(i1, pubSeq);
-                await s.SendMsg("InitNetwork", new { });
+                // The client does not count this one, so a number here would leave it waiting for that number for good
+                await s.SendMsg("InitNetwork", new { }, withPlaySeq: false);
                 break;
             case "RoomCreate":
-                // The ACK alone is not enough: PlayerControllerForOpponent.OnReceiveFast only sets ConnectRoomResult off a msg.
-                // Room URIs aren't in IsMatchingURI, so playSeq is omitted and the msg reaches PlayReceiveData unstocked
+                // The ack alone is not enough: PlayerControllerForOpponent.OnReceiveFast only sets ConnectRoomResult off a msg
                 PinSeat(s, isOwner: true);
-                if (ackId is int i2) await s.SendAckResult(i2, pubSeq, new { resultCode = 1 });
-                await s.SendMsg("RoomCreate", new { resultCode = 1 }, withPlaySeq: false);
+                await SendRoom(s, "RoomCreate", new { resultCode = 1 });
                 break;
             case "RoomEntry":
                 PinSeat(s, isOwner: false);
-                if (ackId is int i3) await s.SendAckResult(i3, pubSeq, new { resultCode = 1 });
+                _roomWins.TryRemove(s.BattleId, out _);
                 // ownerWin/guestWin make the visitor's ParseWinCount flip both slots from the -1 default to 0.
-                // No userName here: with one the client treats this self-echo as an opponent-enter and rebuilds the oppo card
-                await s.SendMsg("RoomEntry", new { resultCode = 1, isSelf = 1, battleNum = 1, ownerWin = 0, guestWin = 0 }, withPlaySeq: false);
+                // userName is left out, or the client treats this self-echo as an opponent-enter and rebuilds the oppo card
+                await SendRoom(s, "RoomEntry", new { resultCode = 1, isSelf = 1, battleNum = 1, ownerWin = 0, guestWin = 0 });
                 var peerEntry = _sessions.Peer(s);
                 Console.WriteLine($"  RoomEntry from {s.ViewerId} (battle {s.BattleId}), peer={(peerEntry?.ViewerId ?? "(none)")}");
+                s.Unannounced = peerEntry is null or { MatchedSent: true };
                 if (peerEntry is not null)
                 {
-                    await peerEntry.SendMsg("RoomEntry", OpponentEnterPayload(s), withPlaySeq: false);
+                    // When its opponent leaves, the client takes back its own Ready without telling the relay
+                    peerEntry.Ready = peerEntry.RoomReadySent = peerEntry.PeerLost = false;
+                    await SendRoom(peerEntry, "RoomEntry", OpponentEnterPayload(s));
                 }
                 // Matched fires the battle-load flow, so it must not come until both sides have picked a deck and pressed Ready
                 break;
             case "Loaded":
-                if (ackId is int iL) await s.SendAck(iL, pubSeq);
                 s.Loaded = true;
                 await MaybeBattleStart(s);
                 break;
             case "Deal":
-                if (ackId is int iDl) await s.SendAck(iDl, pubSeq);
                 await SendDeal(s);
                 break;
             case "Swap":
-                if (ackId is int iSw) await s.SendAck(iSw, pubSeq);
                 await HandleSwap(s, payload);
-                break;
-            case "Echo":
-                // turn-start / action ack from the client. Ack it so its stock queue advances, but never relay it
-                if (ackId is int iEc) await s.SendAck(iEc, pubSeq);
                 break;
             case "TurnStart":
             case "PlayActions":
@@ -178,15 +191,20 @@ public sealed class BattleHub
             case "TurnEndFinal":
             case "SelectSkill":
             case "SelectObject":
-                if (ackId is int iBt) await s.SendAck(iBt, pubSeq);
+                if (Over(s)) break;
+                _reported.TryRemove(s.BattleId, out _);
                 NoteTurnClock(s, uri);
                 _watch.NoteRelayed(s.BattleId, $"{s.Id} {uri}{what}");
                 if (uri is "TurnEnd" or "TurnEndFinal") _watch.NoteTurnEnd(s.BattleId, s.Id, payload);
                 await RelayBattle(s, uri, payload);
                 break;
             case "Judge":
+                if (Over(s))
+                {
+                    if (s.Behind) await Finalize(s, 1, 1);
+                    break;
+                }
                 // Echo it back so the sender's ControlTurnStartPlayer runs. Relaying it would restart the peer's turn
-                if (ackId is int iJd) await s.SendAck(iJd, pubSeq);
                 if (_watch.NoteJudge(s.BattleId, s.Id, payload) is { } div)
                 {
                     Console.WriteLine($"[{s.BattleId}] {div}");
@@ -202,26 +220,23 @@ public sealed class BattleHub
                 await FinalizeFromReport(s, AsInt(payload?["log"]) ?? 100);
                 break;
             case "SetupComplete":
-                if (ackId is int iSc) await s.SendAckResult(iSc, pubSeq, new { resultCode = 1 });
                 // isSelf=1 tells the sender's UI to mark their own slot ready. Peer gets isSelf=0 so their opponent slot flips
-                await s.SendMsg("SetupComplete", new { resultCode = 1, isSelf = 1 }, withPlaySeq: false);
-                s.Ready = true;
+                await SendRoom(s, "SetupComplete", new { resultCode = 1, isSelf = 1 });
+                (s.Ready, s.RoomReadySent) = (true, false);
                 var peerSc = _sessions.Peer(s);
-                if (peerSc is not null) await peerSc.SendMsg("SetupComplete", new { resultCode = 1, isSelf = 0 }, withPlaySeq: false);
+                if (peerSc is not null) await SendRoom(peerSc, "SetupComplete", new { resultCode = 1, isSelf = 0 });
                 await MaybeRoomReady(s);
                 break;
             case "InitBattle":
             case "InitRoomBattle":
-                if (ackId is int iIb) await s.SendAck(iIb, pubSeq);
                 s.InitBattleSent = true;
                 await MaybeMatched(s);
                 break;
             case "SetupCancel":
-                if (ackId is int iSx) await s.SendAckResult(iSx, pubSeq, new { resultCode = 1 });
                 s.Ready = false;
-                await s.SendMsg("SetupCancel", new { resultCode = 1, isSelf = 1 }, withPlaySeq: false);
+                await SendRoom(s, "SetupCancel", new { resultCode = 1, isSelf = 1 });
                 var peerScx = _sessions.Peer(s);
-                if (peerScx is not null) await peerScx.SendMsg("SetupCancel", new { resultCode = 1, isSelf = 0 }, withPlaySeq: false);
+                if (peerScx is not null) await SendRoom(peerScx, "SetupCancel", new { resultCode = 1, isSelf = 0 });
                 break;
             case "DeckSelect":
             case "DeckConfirm":
@@ -235,43 +250,74 @@ public sealed class BattleHub
             case "DeckNotify":
             case "RoomNotify":
             case "ChatStamp":
-                if (ackId is int iRel) await s.SendAckResult(iRel, pubSeq, new { resultCode = 1 });
                 if (uri == "TurnSelect" && IsOwner(s) && AsInt(payload?["turnSelect"]) is int turn) _turnSelect[s.BattleId] = turn;
                 await RelayRoomEvent(s, uri, payload);
                 break;
             case "Kick":
-                if (ackId is int iK) await s.SendAckResult(iK, pubSeq, new { resultCode = 1 });
-                await s.SendMsg(uri, new { resultCode = 1, isSelf = 1 }, withPlaySeq: false);
+                s.PeerLost = s.ShowsLastPeer = false;
+                if (_seats.TryGetValue(s.BattleId, out var seats)) _seats[s.BattleId] = seats with { Visitor = "" };
+                await SendRoom(s, uri, new { resultCode = 1, isSelf = 1 });
                 var peerK = _sessions.Peer(s);
-                if (peerK is not null) await peerK.SendMsg(uri, new { resultCode = 1, isSelf = 0 }, withPlaySeq: false);
+                if (peerK is null) break;
+                await SendRoom(peerK, uri, new { resultCode = 1, isSelf = 0 });
+                ThrowOut(peerK);
                 break;
             case "Reenter":
-                if (ackId is int iRen) await s.SendAckResult(iRen, pubSeq, new { resultCode = 1 });
-                await s.SendMsg("Reenter", new { resultCode = 1, isSelf = 1 }, withPlaySeq: false);
+                s.Entered = true;
+                var (ownerWin, guestWin) = _roomWins.GetValueOrDefault(s.BattleId);
+                await SendRoom(s, "Reenter", new { resultCode = 1, isSelf = 1, ownerWin, guestWin });
+                if (LostSeat(s))
+                {
+                    s.Left = true;
+                    await SendRoom(s, "Kick", new { resultCode = 1, isSelf = 0 });
+                    break;
+                }
+                (s.ShowsLastPeer, s.PeerLost) = (true, LastPeerLeft(s));
+                if (_sessions.Peer(s) is not { MatchedSent: false } peerRe) break;
+                if (peerRe.Unannounced) await SendRoom(s, "RoomEntry", OpponentEnterPayload(peerRe));
+                peerRe.Unannounced = false;
+                if (peerRe.Ready) await SendRoom(s, "SetupComplete", new { resultCode = 1, isSelf = 0 });
                 break;
             case "Retire":
-                if (ackId is int iRe) await s.SendAck(iRe, pubSeq);
                 // Codes are self-relative: the retiree loses, the peer wins
                 await Finalize(s, reporterCode: 106, peerCode: 105);
                 break;
             case "Leave":
-                if (ackId is int iLv) await s.SendAckResult(iLv, pubSeq, new { resultCode = 1 });
-                await s.SendMsg("Leave", new { resultCode = 1 }, withPlaySeq: false);
+                await SendRoom(s, "Leave", new { resultCode = 1 });
+                // Its place can be somebody else's by now
+                if (s.Left) break;
+                s.Left = true;
                 var peerLv = _sessions.Peer(s);
-                if (peerLv is not null) await peerLv.SendMsg("Leave", new { resultCode = 1 }, withPlaySeq: false);
+                if (peerLv is null) break;
+                await SendRoom(peerLv, "Leave", new { resultCode = 1 });
+                peerLv.ShowsLastPeer = false;
                 break;
             case "Release":
             case "ForceRelease":
-                if (ackId is int i4) await s.SendAckResult(i4, pubSeq, new { resultCode = 1 });
-                await s.SendMsg(uri, new { resultCode = 1 }, withPlaySeq: false);
+                await SendRoom(s, uri, new { resultCode = 1 });
+                if (s.Left) break;
+                s.Left = true;
                 var pRel = _sessions.Peer(s);
-                if (pRel is not null) await pRel.SendMsg("Release", new { resultCode = 1 }, withPlaySeq: false);
-                break;
-            default:
-                if (ackId is int i5) await s.SendAck(i5, pubSeq);
+                if (pRel is null) break;
+                await SendRoom(pRel, "Release", new { resultCode = 1 });
+                ThrowOut(pRel);
                 break;
         }
     }
+
+    // In a room the client holds a numbered message until it can take it, and drops one without a number. A number does harm
+    // outside: before the entry the client waits for the answer to that first, and a match throws room messages away uncounted
+    static Task SendRoom(Session s, string uri, object payload) => s.SendMsg(uri, payload, withPlaySeq: s.Entered && !s.MatchedSent);
+
+    void ThrowOut(Session s)
+    {
+        s.Left = true;
+        // A client that is away hears of it when it dials again
+        if (s.Away) Gone(s);
+    }
+
+    // Never relay these to the peer. The API treats whoever sends a UDID as its owner
+    static bool Own(string key) => key is "uri" or "pubSeq" or "cat" or "try" or "viewerId" or "uuid" or "bid" or "playSeq" or "turnState";
 
     async Task RelayRoomEvent(Session s, string uri, JsonNode? payload)
     {
@@ -279,7 +325,7 @@ public sealed class BattleHub
         var peerObj = new JsonObject { ["resultCode"] = 1, ["isSelf"] = 0 };
         if (payload is JsonObject po)
             foreach (var (k, v) in po)
-                if (k != "uri" && k != "pubSeq" && k != "resultCode" && k != "isSelf")
+                if (!Own(k) && k is not ("resultCode" or "isSelf"))
                 {
                     self[k] = v?.DeepClone();
                     peerObj[k] = v?.DeepClone();
@@ -287,19 +333,17 @@ public sealed class BattleHub
         // The client sends a flat "stamp" but only ever reads the emote back out of a nested chatStamp:{stamp:N},
         // so without wrapping it the receiver leaves oppoChatStamp at 0 and no emote plays
         if (uri == "ChatStamp" && payload?["stamp"] is JsonNode stamp)
-        {
-            self["chatStamp"] = new JsonObject { ["stamp"] = stamp.DeepClone() };
             peerObj["chatStamp"] = new JsonObject { ["stamp"] = stamp.DeepClone() };
-        }
-        await s.SendMsg(uri, self, withPlaySeq: false);
+        // A client shows its own stamp by itself, and takes any that comes in for the opponent's
+        if (uri != "ChatStamp") await SendRoom(s, uri, self);
         var peer = _sessions.Peer(s);
-        if (peer is not null) await peer.SendMsg(uri, peerObj, withPlaySeq: false);
+        if (peer is not null) await SendRoom(peer, uri, peerObj);
     }
 
     // A peer silent for this long is gone. The client's own BattleStop is 95s, so this has to fire well inside that
     public static readonly TimeSpan PeerSilence = TimeSpan.FromSeconds(45);
 
-    // Off unless asked for: a real drop is obvious to both players, and ending a live battle on a miscounted heartbeat is worse
+    // off unless asked for: a real drop is obvious to both players, and ending a live battle on a miscounted heartbeat is worse
     static readonly bool DropOnSilence =
         Environment.GetEnvironmentVariable("OPENVERSE_PEER_TIMEOUT")?.Trim().ToLowerInvariant() is "1" or "true" or "on";
 
@@ -308,13 +352,21 @@ public sealed class BattleHub
     public static bool PeerIsOnline(Session? peer, DateTimeOffset now) =>
         peer is null || now - peer.LastHeard < PeerSilence;
 
+    public static TimeSpan ResultScreen { get; set; } = TimeSpan.FromSeconds(60);
+
     public async Task Alive(Session s)
     {
         var peer = _sessions.Peer(s);
         var silence = peer is null ? TimeSpan.Zero : DateTimeOffset.UtcNow - peer.LastHeard;
         var online = PeerIsOnline(peer, DateTimeOffset.UtcNow);
         Console.WriteLine($"[{s.Id}] alive (battle={s.BattleId}, peer={(peer?.Id ?? "null")}, roster={_sessions.ByBattle(s.BattleId).Count}, peerSilent={silence.TotalSeconds:F0}s)");
-        await s.SendAlive(peerOnline: online || !DropOnSilence);
+        // WAITING blocks the screen during the mulligan
+        var waiting = peer is { Away: true } && DateTimeOffset.UtcNow - peer.AwaySince > TimeSpan.FromSeconds(3)
+                      && (peer.MatchedSent ? s.MulliganDone && Playing(peer) : !s.MatchedSent);
+        // The last opponent can still be looking at the result, where a client has no line
+        var back = s.ShowsLastPeer ? DateTimeOffset.UtcNow - s.Since : TimeSpan.Zero;
+        waiting |= peer is null && back > ResultScreen;
+        s.SendAlive(s.PeerLost && peer is null ? "TIMEOUT" : waiting || !online && DropOnSilence ? "WAITING" : "ONLINE");
         if (!online && peer is not null)
         {
             Console.WriteLine($"[{s.Id}] peer {peer.Id} has been silent {silence.TotalSeconds:F0}s"
@@ -328,9 +380,11 @@ public sealed class BattleHub
     async Task MaybeRoomReady(Session s)
     {
         var peer = _sessions.Peer(s);
-        if (peer is null || !peer.Ready) return;
-        await s.SendMsg("RoomReady", new { resultCode = 1 }, withPlaySeq: false);
-        await peer.SendMsg("RoomReady", new { resultCode = 1 }, withPlaySeq: false);
+        // A line still open from the last match says Ready too, and a client that waits for somebody who is away gives up
+        if (peer is null || !peer.Ready || peer.MatchedSent || peer.Away) return;
+        s.RoomReadySent = peer.RoomReadySent = true;
+        await SendRoom(s, "RoomReady", new { resultCode = 1 });
+        await SendRoom(peer, "RoomReady", new { resultCode = 1 });
     }
 
     // RoomConnectController.FirstTurn, the owner's button. The client only sends it on a click, so it holds for rematches too
@@ -355,6 +409,7 @@ public sealed class BattleHub
         // Both sides reach here, and a second pass would re-roll every seed on a battle already running
         if (s.MatchedSent || peer.MatchedSent) return;
         s.MatchedSent = peer.MatchedSent = true;
+        _lastMatch[s.BattleId] = (s.Device ?? "", peer.Device ?? "");
         var first = FirstPlayer(s, peer);
         var second = first == s ? peer : s;
         _firstPlayer[s.BattleId] = first;
@@ -367,7 +422,7 @@ public sealed class BattleHub
         foreach (var p in new[] { first, second })
         {
             _deckSeed[DeckKey(p)] = RollSeed();
-            _shuffled.Remove(p.Id);
+            _shuffled.TryRemove(p.Id, out _);
         }
         // shared between the pair, unlike the deck seeds: it drives the StableRandom stream both clients draw from
         _stableSeed[s.BattleId] = Random.Shared.Next();
@@ -377,7 +432,7 @@ public sealed class BattleHub
     }
 
     // "warn" only reports. "stop" ends a match the two clients have stopped agreeing about, rather than letting it run on
-    // a board neither of them can trust. Defaults to warn until the comparator has been watched on real matches
+    // a board neither of them can trust. warn is the default because a false alarm would end a healthy match
     static readonly string DesyncMode = Environment.GetEnvironmentVariable("OPENVERSE_DESYNC")?.Trim().ToLowerInvariant() ?? "warn";
     // One diverged boundary can be a straggler, two in a row means it is not repairing itself
     const int StopAfterConsecutive = 2;
@@ -391,6 +446,7 @@ public sealed class BattleHub
         {
             if (_finished.GetValueOrDefault(s.BattleId)) return false;
             _finished[s.BattleId] = true;
+            foreach (var p in _sessions.ByBattle(s.BattleId)) _finishCode[p.Id] = 1;
         }
         Console.WriteLine($"[{s.BattleId}] no-contest: {div.Consecutive} diverged boundaries in a row");
         try
@@ -405,13 +461,13 @@ public sealed class BattleHub
     // XorShift.IsActive requires seed != -1. Any other int (incl 0) is a valid seed
     static int RollSeed() { int s; do s = Random.Shared.Next(int.MinValue, int.MaxValue); while (s == -1); return s; }
 
-    // One id for every "I cannot name this card": the wire placeholder, unresolved deck padding, and the value the
+    // one id for every "I cannot name this card": the wire placeholder, unresolved deck padding, and the value the
     // naming passes refuse to state. It must be the engine's dummy or the shadow and the client hold different cards
     const int Placeholder = Engine.MirrorPair.Dummy;
     const int HandState = 10;  // NetworkCardPlaceState.Hand
 
     // BattleStart is the only matching-phase msg that flips status to Prepared and stops the 25s loadedTimeout.
-    // Send it with no playSeq so it plays immediately (IsNoStockData) and the first stocked synchronize (Deal) stays at 3.
+    // Send it with no playSeq so it plays immediately (IsNoStockData).
     // selfInfo+oppoInfo each need rank/classId/charaId or SetParameter throws and IsReady never latches
     async Task MaybeBattleStart(Session s)
     {
@@ -448,7 +504,7 @@ public sealed class BattleHub
 
     async Task HandleSwap(Session s, JsonNode? payload)
     {
-        // A resent Swap. The client keeps the first answer, so new redraws would give the peer a hand this client does not hold
+        // a resent Swap. The client keeps the first answer, so new redraws would give the peer a hand this client does not hold
         if (s.MulliganDone)
         {
             await s.SendMsg("Swap", new { cards = RedrawCards(s, isSelf: 1) });
@@ -515,8 +571,8 @@ public sealed class BattleHub
     // The peer re-simulates the play from playIdx (orderList/battleCode are dropped on receive) and resolves isSelf against
     // the shared index namespace, where isSelf=1 already means the emitter = the peer's BattleEnemy. Flipping isSelf sends
     // board-interfering effects to the wrong side, and no index needs remapping since both clients share the deck seeds.
-    // Not a pure passthrough though: wherever the client's send format differs from its receive format the real server
-    // converted it, so this side has to as well
+    // This is not a pure passthrough though: wherever the client's send format differs from its receive format the real
+    // server converted it, so this side has to as well
     async Task RelayBattle(Session s, string uri, JsonNode? payload)
     {
         var peer = _sessions.Peer(s);
@@ -524,7 +580,7 @@ public sealed class BattleHub
         var body = new JsonObject();
         if (payload is JsonObject po)
             foreach (var (k, v) in po)
-                if (k is not ("uri" or "pubSeq" or "cat" or "try" or "viewerId" or "uuid" or "bid" or "playSeq" or "turnState"))
+                if (!Own(k))
                     body[k] = v?.DeepClone();
         // After Ready both players sit at turnState 0: the receiver needs it 0 so a relayed TurnStart runs
         // ControlTurnStartOpponent once isEnemyFirstTurn clears, and the active player needs it 0 to end its turn
@@ -535,8 +591,11 @@ public sealed class BattleHub
         TallyFor(s)?.Sending(s.Id);
         await peer.SendMsg(uri, delivered);
         await MaybeFinalizeNaturalFinish(s);
-        // The winner closes the killing action with this, so the loser has seen it play out by now
-        if (uri is "TurnEndFinal") await FlushVerdict(s.BattleId, "action closed");
+        if (uri is "TurnEndFinal")
+        {
+            await FlushVerdict(s.BattleId, "action closed", ReportGrace);
+            if (!Over(s)) _ = CloseWithoutReport(peer, ReportGrace);
+        }
         RecordShape(uri, body);
         // before the mirror takes this message in, since the client folded its board as it sent it
         CheckMirror(s, uri, body);
@@ -549,7 +608,7 @@ public sealed class BattleHub
         NormalizeKeyAction(body);
         NormalizeTargetList(body);
         LearnAddedCards(s, body);
-        // Read before the twin plays the message, or what happens to a card after it goes hidden again would leak
+        // read before the twin plays the message, or what happens to a card after it goes hidden again would leak
         var source = RelaySource.HandSourced ? null : Snapshot(s, uri, body);
         if (source is not null) _source[s.Id] = source;
         if (source is { Usable: true }) CorrectLedger(s, source);
@@ -588,7 +647,8 @@ public sealed class BattleHub
         ApplyDeckMoves(s, body);
         NoteExtraTurn(s, body);
         MaybeFlush(s, uri);
-        return AccelerateForPeer(s, body);
+        return VouchForFusion(AccelerateForPeer(s, body),
+            id => _cardCosts.TryGetValue(id, out var cc) ? cc.FusionSkill : -1);
     }
 
     // A skill that copies two cards into the deck at once (131641010) states the first as the base of both, so the second is
@@ -707,7 +767,7 @@ public sealed class BattleHub
     bool TwinDrivenFor(Session s) => _shadowOf.TryGetValue(s.BattleId, out var o) && o.Twin;
     bool IsShadowPlayer(Session s) => s.Id == ShadowPlayerId(s);
 
-    // The board that holds this session's cards as real ones and not as dummies, so it is always asked as isSelfPlayer: true
+    // the board that holds this session's cards as real ones and not as dummies, so it is always asked as isSelfPlayer: true
     Engine.ShadowMirror? Board(Session s) => AskPair(s)?.Actor(IsShadowPlayer(s));
 
     // null for the rest of a message whose snapshot went unanswered, so display reads don't wait again
@@ -823,24 +883,25 @@ public sealed class BattleHub
         return hand;
     }
 
-    readonly HashSet<string> _seenShapes = new();
+    readonly ConcurrentDictionary<string, byte> _seenShapes = new();
 
     void RecordShape(string uri, JsonObject body)
     {
         var shape = uri + " {" + string.Join(",", body.Select(kv => kv.Key).OrderBy(k => k)) + "}";
         if (body["keyAction"] is JsonArray { Count: > 0 } ka && ka[0] is JsonObject e0)
             shape += " keyAction[0]{" + string.Join(",", e0.Select(kv => kv.Key).OrderBy(k => k)) + "}";
-        if (_seenShapes.Add(shape)) Console.WriteLine($"shape {shape}");
+        if (_seenShapes.TryAdd(shape, 0)) Console.WriteLine($"shape {shape}");
     }
 
     // MaybeFinalizeNaturalFinish decides matches off Life, so a wrong value here loses someone a game
     public sealed class Vitals
     {
         public int Life = 20, Pp, MaxPp, Cemetery;
+        public bool DeckedOut, SpecialWin, WinsWhenDeckedOut;
         public override string ToString() => $"life={Life} pp={Pp}/{MaxPp} grave={Cemetery}";
     }
 
-    readonly Dictionary<string, Vitals> _vitals = new();
+    readonly ConcurrentDictionary<string, Vitals> _vitals = new();
 
     public Vitals VitalsFor(Session s) => _vitals.TryGetValue(s.Id, out var v) ? v : _vitals[s.Id] = new Vitals();
 
@@ -851,7 +912,16 @@ public sealed class BattleHub
         var peer = _sessions.Peer(s);
         foreach (var el in ol)
         {
-            if (el is not JsonObject eo || eo["playerParam"] is not JsonObject e) continue;
+            if (el is not JsonObject eo) continue;
+            foreach (var end in new[] { "deckOut", "specialWin", "reverseDeckOut" })
+                if (eo[end] is JsonObject o && ((AsInt(o["isSelf"]) ?? 1) == 0 ? peer : s) is { } whose)
+                {
+                    if (end == "deckOut") VitalsFor(whose).DeckedOut = true;
+                    else if (end == "specialWin") VitalsFor(whose).SpecialWin = true;
+                    else VitalsFor(whose).WinsWhenDeckedOut = true;
+                    Console.WriteLine($"[{whose.Id}] {end}");
+                }
+            if (eo["playerParam"] is not JsonObject e) continue;
             var owner = (AsInt(e["isSelf"]) ?? 1) == 0 ? peer : s;
             if (owner is null) continue;
             var v = VitalsFor(owner);
@@ -863,7 +933,7 @@ public sealed class BattleHub
                     case "damage": v.Life -= n; break;
                     case "heal": v.Life += n; break;
                     case "set": v.Life = n; break;
-                    // Log only, and must stay that way: addPP arrives through Math.Abs with its sign gone, and maxPP
+                    // log only, and must stay that way: addPP arrives through Math.Abs with its sign gone, and maxPP
                     // is a delta (OnChangePP carries PpTotal - ppTotal), so neither adds up to a PP total
                     case "addPP": v.Pp += n; break;
                     case "maxPP": v.MaxPp += n; break;
@@ -1013,6 +1083,17 @@ public sealed class BattleHub
         return wire;
     }
 
+    // The receiver skips every check on the rest of the hand while the card's fusion skill is not listed as validated, and
+    // the actor only lists it when it fuses. PlayHand never reads its targets, so an entry without one changes nothing else
+    public static JsonObject VouchForFusion(JsonObject body, Func<int, int> fusionSkillOf)
+    {
+        if (AsInt(body["type"]) != PlayHand || body["oppoTargetList"] is not null || PlayEntryAt(body) is not int at) return body;
+        if (AsInt(body["knownList"]![at]!["cardId"]) is not int id || fusionSkillOf(id) is not (>= 0 and var skill)) return body;
+        var wire = body.DeepClone().AsObject();
+        wire["oppoTargetList"] = new JsonArray(new JsonObject { ["skillIndex"] = new JsonArray(skill) });
+        return wire;
+    }
+
     static bool IsMutationPlay(JsonObject body, out int before)
     {
         before = 0;
@@ -1100,7 +1181,7 @@ public sealed class BattleHub
                     continue;
                 }
                 if (known is null) { known = new JsonArray(); body["knownList"] = known; }
-                // No "to": a when_draw card that banishes itself is rebuilt as a dummy when the entry says Banish
+                // no "to": a when_draw card that banishes itself is rebuilt as a dummy when the entry says Banish
                 var entry = new JsonObject { ["idx"] = ix, ["cardId"] = id, ["isSelf"] = 0, ["is_open"] = 1, ["from"] = from };
                 state?.Invoke(ix, id, entry);
                 known.Add(entry);
@@ -1262,7 +1343,7 @@ public sealed class BattleHub
     // The sender merges adjacent records whose fields all match, and its gate compares CardId, which is 0 on all of these,
     // so two different cards collapse into one entry. The receiver explodes idxList and copies every other key to each
     // card, so splitting is the exact inverse. randomTargetIdx alone is positional, so each slice keeps its own element.
-    // Splice in place: the first entry's cardId is latched for accelerate, and the deck-skill dedup indexes this list
+    // Splice in place, since the receiver runs and dedups deck skills in the order of this list
     public static void InjectSummonedCardIds(JsonObject body, Dictionary<int, int> ledger)
         => InjectSummonedCardIds(body, ix => ledger.TryGetValue(ix, out var c) ? c : 0);
 
@@ -1469,7 +1550,7 @@ public sealed class BattleHub
             }
         if (played && fromHand.Contains("attachTarget") && cc is { HandSelfAttach: true } && AppendAttach(entry, twin) is { } added)
             source.Say($"self attach idx={ix} card={cardId}: {added} off the engine's board");
-        // Only logged, since a right price can fall outside the window
+        // only logged, since a right price can fall outside the window
         if (played && AsInt(entry["cost"]) is int price && !InCostWindow(s, ix, cardId, price))
             source.Say($"cost idx={ix} card={cardId}: {price} off the twin is outside window");
         source.CompareEntry(ix, cardId, hand, entry, spoke, RelaySource.Text(twin["attachKinds"]));
@@ -1508,7 +1589,7 @@ public sealed class BattleHub
         return h;
     }
 
-    // The printed price when nothing touched the card, since that is what silence bills
+    // the printed price when nothing touched the card, since that is what silence bills
     int? HandCost(Session s, int idx, int cardId)
     {
         if (TryFinalCost(s, idx, cardId, out var c) || TryFoldCost(s, idx, cardId, out c)) return c;
@@ -1632,7 +1713,7 @@ public sealed class BattleHub
         }
     }
 
-    // No engine fallback: the uList pass runs after the twin played the message, so its board already has this play's buffs
+    // no engine fallback: the uList pass runs after the twin played the message, so its board already has this play's buffs
     void StateHidden(Session s, int idx, int cardId, JsonObject entry, bool keepsCost = false)
     {
         if (Source(s) is { } source && source.Twin(idx, cardId) is { } twin)
@@ -1646,7 +1727,7 @@ public sealed class BattleHub
 
     // The receiver re-simulates against dummies, so its StableRandom cursor lands short of the actor's. spin is how far, and
     // OperateReceive burns exactly that many draws.
-    // Off because a wrong count wrecks the hand it should line up, and only legacy boards were measured sending it
+    // It is off because a wrong count wrecks the hand it should line up, and only legacy boards were measured sending it
     static readonly bool SpinEnabled = Environment.GetEnvironmentVariable("OPENVERSE_SPIN") == "1";
 
     void InjectSpin(Session s, JsonObject body)
@@ -1664,7 +1745,7 @@ public sealed class BattleHub
         OffTwinGave(s, $"spin {spin}");
     }
 
-    // The price off the actor's own board. NetworkSkill_cost_change.IsSend is false for a change whose owner card is in hand,
+    // the price off the actor's own board. NetworkSkill_cost_change.IsSend is false for a change whose owner card is in hand,
     // so a discount that came from another card is invisible to every other route
     int? Project(Session s, int idx, int cardId)
     {
@@ -1758,7 +1839,7 @@ public sealed class BattleHub
 
     // Running out of turn time forces the turn closed mid-action, and the client only uploads its timer trace when
     // some other error fires, so a play that landed on the buzzer leaves no trace of having been one
-    readonly Dictionary<string, DateTime> _turnOpened = new();
+    readonly ConcurrentDictionary<string, DateTime> _turnOpened = new();
 
     void NoteTurnClock(Session s, string uri)
     {
@@ -1866,7 +1947,7 @@ public sealed class BattleHub
                           $"{string.Join(" ", rows.Select(r => r.ToJsonString()))} (idx {pIdx}){mutedNote}{tail}");
     }
 
-    // A count over the cards the skill moved. The sender tags their moves with the question's skillTarget
+    // a count over the cards the skill moved. The sender tags their moves with the question's skillTarget
     // (SettingStateChangeCardToSkillTarget). null for anything this can't read, which leaves it to the engine
     int? CountTaggedCards(Session s, JsonArray ol, JsonObject spec)
     {
@@ -1901,7 +1982,7 @@ public sealed class BattleHub
         return n;
     }
 
-    // 無私の貴族's +X/+X by the base cost of what it discarded. Read only off names this message shows the peer, so nothing leaks
+    // 無私の貴族's +X/+X by the base cost of what it discarded. It reads only names this message shows the peer, so nothing leaks
     int? MaxDiscardedCost(JsonObject body, JsonObject spec)
     {
         if (AsStr(spec["type"]) is not "param") return null;
@@ -1951,21 +2032,21 @@ public sealed class BattleHub
 
     void GoCostBlind(Session s, string why)
     {
-        if (_costBlind.Add(s.Id)) Console.WriteLine($"[{s.Id}] cost: blind for the rest of the match ({why})");
+        if (_costBlind.TryAdd(s.Id, 0)) Console.WriteLine($"[{s.Id}] cost: blind for the rest of the match ({why})");
     }
 
-    bool IsUnpriced(Session s, int idx) => _costBlind.Contains(s.Id) || StateAt(s, idx) is { Unpriced.Count: > 0 };
+    bool IsUnpriced(Session s, int idx) => _costBlind.ContainsKey(s.Id) || StateAt(s, idx) is { Unpriced.Count: > 0 };
 
-    bool ChargeKnown(Session s, int idx) => !_costBlind.Contains(s.Id) && StateAt(s, idx) is not { ChargesUnknown: true };
+    bool ChargeKnown(Session s, int idx) => !_costBlind.ContainsKey(s.Id) && StateAt(s, idx) is not { ChargesUnknown: true };
 
     string UnpricedNote(Session s, int idx) =>
-        _costBlind.Contains(s.Id) ? " (relay blind)"
+        _costBlind.ContainsKey(s.Id) ? " (relay blind)"
         : StateAt(s, idx) is { Unpriced.Count: > 0 } st ? $" (unpriced: {string.Join(", ", st.Unpriced.Distinct())})"
         : "";
 
     const string UnknownOpcode = "unknown opcode";
 
-    // In orderList order: a card drawn after an evolution was not in hand for it, and an alter after a move hits the new card
+    // in orderList order: a card drawn after an evolution was not in hand for it, and an alter after a move hits the new card
     void TrackHidden(Session s, JsonObject body)
     {
         if (body["orderList"] is not JsonArray ol) return;
@@ -2149,7 +2230,7 @@ public sealed class BattleHub
         cost = 0;
         if (_cardCosts.Count == 0 || IsUnpriced(s, idx)) return false;
         if (!_cardCosts.TryGetValue(cardId, out var cc)) return false;
-        // A discount rule the relay can't read. Step 0 is not one, since a charge lands on every targeted card, discount or not
+        // a discount rule the relay can't read. Step 0 is not one, since a charge lands on every targeted card, discount or not
         if (ChargesAt(s, idx) > 0 && cc.SpellboostStep == CardCostMap.UnreadableStep) return false;
         var mods = StateAt(s, idx)?.Cost;
         if (mods is null || mods.Count == 0) return false;  // Nothing touched it, so the base cost is already right
@@ -2229,7 +2310,7 @@ public sealed class BattleHub
 
     static string? AsStr(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    readonly Dictionary<string, int> _extraTurns = new();
+    readonly ConcurrentDictionary<string, int> _extraTurns = new();
 
     void NoteExtraTurn(Session s, JsonObject body)
     {
@@ -2246,7 +2327,7 @@ public sealed class BattleHub
         }
     }
 
-    // Normally the sender, since a client only emits Judge when it is not its turn. With an extra turn the opponent emits it
+    // normally the sender, since a client only emits Judge when it is not its turn. With an extra turn the opponent emits it
     // and the turn has to go back to the caster, who is otherwise left with a greyed-out end-turn button.
     // null = a duplicate to drop
     Session? TurnGoesTo(Session s)
@@ -2279,7 +2360,7 @@ public sealed class BattleHub
         var body = new JsonObject { ["turnState"] = 0 };
         if (payload is JsonObject po)
             foreach (var (k, v) in po)
-                if (k is not ("uri" or "pubSeq" or "cat" or "try" or "viewerId" or "uuid" or "bid" or "playSeq" or "turnState"))
+                if (!Own(k))
                     body[k] = v?.DeepClone();
         await taker.SendMsg("Judge", body);
         void Observe() => PairFor(taker)?.ObserveJudge(IsShadowPlayer(taker), body, l => Console.WriteLine($"[{taker.Id}] {l}"));
@@ -2309,20 +2390,31 @@ public sealed class BattleHub
         guestWin = 0,
     };
 
-    readonly HashSet<string> _reported = new();
+    // room -> session id -> the code it reported since the last battle message
+    readonly ConcurrentDictionary<string, Dictionary<string, int>> _reported = new();
+
+    bool Over(Session s) { lock (_finishLock) return _finishCode.ContainsKey(s.Id); }
+
+    bool Playing(Session s) => s.MatchedSent && !Over(s);
 
     async Task FinalizeFromReport(Session s, int log)
     {
-        var (rep, pr) = DecideResult(log);
+        if (Over(s) || _finished.GetValueOrDefault(s.BattleId)) { await Finalize(s, 1, 1); return; }
+        var (rep, pr) = log is 100 or 110 ? Outcome(s) ?? (102, 101) : DecideResult(log);
         if (rep != 0) { await Finalize(s, rep, pr); return; }
+        // A client back from a long drop asks whether it lost meanwhile. It plays on if nobody answers
+        if (log == 302) return;
 
         // The client repeats this until a BattleFinish answers, so dropping an unknown code would hang both. Once both have
         // reported, answer from the life the relay tracked
-        _reported.Add(s.Id);
+        var reported = _reported.GetOrAdd(s.BattleId, _ => new());
+        reported[s.Id] = log;
         var peer = _sessions.Peer(s);
-        Console.WriteLine($"[{s.Id}] JudgeResult log={log} is not a result the relay maps"
-                        + $"{(peer is not null && _reported.Contains(peer.Id) ? ", both sides have reported" : "")}");
-        if (peer is null || !_reported.Contains(peer.Id) || _finished.GetValueOrDefault(s.BattleId)) return;
+        // 700 means 95 seconds without a play, which a long turn reaches too. A match that is stuck sends other codes after it
+        var both = peer is not null && reported.TryGetValue(peer.Id, out var other) && (log != 700 || other != 700);
+        Console.WriteLine($"[{s.Id}] JudgeResult log={log} is not a result the relay maps{(both ? ", both sides have reported" : "")}");
+        if (peer is null || !both) return;
+        if (Outcome(s) is { } known) { await Finalize(s, known.reporter, known.peer); return; }
 
         var (mine, theirs) = (VitalsFor(s).Life, VitalsFor(peer).Life);
         Console.WriteLine($"[{s.Id}] deciding it from life {mine} vs {theirs}");
@@ -2331,56 +2423,96 @@ public sealed class BattleHub
         else await Finalize(s, owner == s ? 102 : 101, owner == s ? 101 : 102);
     }
 
+    // Only the player who is not on turn reports the end, once and without a number, so a broken line can swallow it
+    public static TimeSpan ReportGrace { get; set; } = TimeSpan.FromSeconds(20);
+
+    async Task CloseWithoutReport(Session reporter, TimeSpan grace)
+    {
+        // A turn full of long effects can outlast any fixed time, but the client echoes each action as it gets to it
+        for (var from = DateTimeOffset.UtcNow; DateTimeOffset.UtcNow - (reporter.LastEcho > from ? reporter.LastEcho : from) < grace; await Task.Delay(100))
+        {
+            if (!_sessions.Has(reporter)) return;
+            if (reporter.Away) from = DateTimeOffset.UtcNow;
+        }
+        await InTurn(reporter, async () =>
+        {
+            if (Over(reporter) && !reporter.Behind) return;
+            Console.WriteLine($"[{reporter.Id}] never reported the end");
+            await FinalizeFromReport(reporter, 100);
+        });
+    }
+
+    // A report of 100 only says that the battle is over. An empty deck or a card that wins on the spot can end it either way
+    (int reporter, int peer)? Outcome(Session s)
+    {
+        static (int, int) Both(int code) => (code, Engine.MirrorPair.Reverse(code));
+        var peer = _sessions.Peer(s);
+        if (AskPair(s) is { } pair)
+        {
+            var fromA = IsShadowPlayer(s);
+            if (!_twinOff.ContainsKey(s.Id) && pair.Actor(fromA).TryResult(out var seen)) return Both(seen);
+            if ((peer is null || !_twinOff.ContainsKey(peer.Id)) && pair.Receiver(fromA).TryResult(out seen)) return Both(Engine.MirrorPair.Reverse(seen));
+        }
+
+        // JudgeCurrentFinishStatus goes in this order too, and a tie is lost by whoever's turn it is
+        var (mine, theirs) = (VitalsFor(s), peer is null ? new Vitals() : VitalsFor(peer));
+        var myTurn = _turnOwner.GetValueOrDefault(s.BattleId) == s;
+        if (mine.Life <= 0 || theirs.Life <= 0)
+            return Both((mine.Life <= 0 == theirs.Life <= 0 ? myTurn : mine.Life <= 0) ? 102 : 101);
+        var (iLose, theyLose) = (mine.DeckedOut && !mine.WinsWhenDeckedOut, theirs.DeckedOut && !theirs.WinsWhenDeckedOut);
+        if (iLose != theyLose) return Both(iLose ? 104 : 103);
+        if (mine.DeckedOut || theirs.DeckedOut)
+            return Both((mine.DeckedOut == theirs.DeckedOut ? myTurn : theirs.DeckedOut) ? 104 : 103);
+        if (mine.SpecialWin != theirs.SpecialWin) return Both(mine.SpecialWin ? 107 : 108);
+        return null;
+    }
+
     // (reporterCode, peerCode), (0,0) = not adjudicable. Disconnect checks (302) and one-sided timeout/offline claims
-    // (300/301/400/...) stay there so a relay stall can't end a live game. The reporter of a neutral life/deckout is the
-    // loser, since the winner waits on its own BattleFinish
+    // (300/301/400/...) stay there so a relay stall can't end a live game
     static (int reporter, int peer) DecideResult(int log) => log switch
     {
-        100 or 110 => (102, 101),  // natural life/deckout: reporter loses. Life family renders the same as Deckout
         800 => (105, 106),         // ReceiveRetire: reporter (the winner) saw the opponent retire
         900 or 901 => (1, 1),      // data-inconsistency / invalid: both no-contest
         _ => (0, 0),
     };
 
-    async Task Finalize(Session reporter, int reporterCode, int peerCode)
+    // BattleFinish makes a client drop the actions it has not played yet, so peerPlaysOn is how long to wait for its Judge first
+    async Task Finalize(Session reporter, int reporterCode, int peerCode, TimeSpan? peerPlaysOn = null)
     {
         var peer = _sessions.Peer(reporter);
-        bool already;
-        int? resend = null;
+        // A client that is back in the room already would carry the result into its next match
+        if (peer?.MatchedSent != reporter.MatchedSent) peer = null;
+        int? decided = null;
         lock (_finishLock)
         {
-            already = _finished.GetValueOrDefault(reporter.BattleId);
-            if (already)
-            {
-                if (_finishCode.TryGetValue(reporter.Id, out var c)) resend = c;
-            }
+            // Reports can repeat, and a player can come back to a room that plays its next battle
+            if (_finishCode.TryGetValue(reporter.Id, out var code)) decided = code;
+            else if (_finished.GetValueOrDefault(reporter.BattleId)) decided = reporterCode;
             else
             {
                 _finished[reporter.BattleId] = true;
                 _finishCode[reporter.Id] = reporterCode;
-                if (peer is not null) _finishCode[peer.Id] = peerCode;
+                if (peer is not null) (_finishCode[peer.Id], peer.Behind) = (peerCode, peerPlaysOn is not null);
             }
+            reporter.Behind = false;
         }
-        if (already)
+        if (decided is int c)
         {
-            // both sides may report, or a retry arrives
-            if (resend is int c2) await reporter.SendMsg("BattleFinish", new { result = c2 });
+            await reporter.SendMsg("BattleFinish", new { result = c });
             return;
         }
-        // A socket that closed first makes SendMsg throw, and the engine has to be released either way: a match left open
-        // answers the next battle's questions off this one's board
+        // A match left open would answer the next battle's questions off this one's board
         try
         {
             await reporter.SendMsg("BattleFinish", new { result = reporterCode });
-            if (peer is not null) await peer.SendMsg("BattleFinish", new { result = peerCode });
-            await RecordWin(reporter, reporterCode);
+            if (peer is not null && peerPlaysOn is TimeSpan grace) _ = CloseWithoutReport(peer, grace);
+            else if (peer is not null) await peer.SendMsg("BattleFinish", new { result = peerCode });
+            RecordWin(reporter, reporterCode);
         }
         finally { EndShadow(reporter, reporterCode); }
     }
 
-    // A natural lethal leaves the relay with no JudgeResult: the winner emits TurnEndFinal and blocks in the disconnect-wait
-    // dialog, and the loser's rides a TurnEndFinal->Judge->echo->JudgeOperation handshake that never completes here. Decide
-    // it off TrackVitals, only on Life<=0 so a transient disconnect (302, live board) can't end the game
+    // After TurnEndFinal the winner's client soon blocks in the disconnect dialog, so a lethal can't wait for the loser's report
     async Task MaybeFinalizeNaturalFinish(Session s)
     {
         if (_finished.GetValueOrDefault(s.BattleId)) return;
@@ -2401,7 +2533,7 @@ public sealed class BattleHub
         await Task.CompletedTask;
     }
 
-    readonly Dictionary<string, (Session Reporter, int ReporterCode, int PeerCode)> _pendingFinish = new();
+    readonly ConcurrentDictionary<string, (Session Reporter, int ReporterCode, int PeerCode)> _pendingFinish = new();
     static readonly TimeSpan LethalGrace = TimeSpan.FromSeconds(6);
 
     // Let the killing blow play out: a BattleFinish from the handler that relayed it cuts straight to the result screen.
@@ -2415,20 +2547,20 @@ public sealed class BattleHub
         _ = Task.Run(async () =>
         {
             await Task.Delay(LethalGrace);
-            await FlushVerdict(battleId, "grace elapsed");
+            await FlushVerdict(battleId, "grace elapsed", LethalGrace);
         });
     }
 
-    async Task FlushVerdict(string battleId, string why)
+    async Task FlushVerdict(string battleId, string why, TimeSpan peerPlaysOn)
     {
         (Session Reporter, int ReporterCode, int PeerCode) v;
         lock (_finishLock)
         {
             if (!_pendingFinish.TryGetValue(battleId, out v)) return;
-            _pendingFinish.Remove(battleId);
+            _pendingFinish.TryRemove(battleId, out _);
         }
         Console.WriteLine($"[{v.Reporter.Id}] result decided ({why})");
-        try { await Finalize(v.Reporter, v.ReporterCode, v.PeerCode); }
+        try { await Finalize(v.Reporter, v.ReporterCode, v.PeerCode, peerPlaysOn); }
         catch (Exception e) { Console.WriteLine($"[{v.Reporter.Id}] finalize failed: {e.Message}"); }
     }
 
@@ -2462,49 +2594,109 @@ public sealed class BattleHub
         _ => null,
     };
 
-    // The client only displays the ownerWin/guestWin it is handed, and ParseWinCount picks them up off any room message
-    async Task RecordWin(Session reporter, int reporterCode)
+    // The client only displays what it is handed, and its room is gone during a match, so the score goes out with Reenter
+    void RecordWin(Session reporter, int reporterCode)
     {
         if (WonBy(reporterCode) is not bool reporterWon) return;
         var peer = _sessions.Peer(reporter);
         var winner = reporterWon ? reporter : peer;
         if (winner is null) return;
-        int owner, guest;
         lock (_finishLock)
         {
-            var (o, g) = _roomWins.GetValueOrDefault(reporter.BattleId);
+            var (owner, guest) = _roomWins.GetValueOrDefault(reporter.BattleId);
             // the same seat DeckFor reads, so the scoreboard cannot credit the other player's slot
-            if (IsOwner(winner)) o++; else g++;
-            _roomWins[reporter.BattleId] = (o, g);
-            (owner, guest) = (o, g);
+            if (IsOwner(winner)) owner++; else guest++;
+            _roomWins[reporter.BattleId] = (owner, guest);
+            Console.WriteLine($"[{reporter.BattleId}] score now owner={owner} guest={guest}");
         }
-        Console.WriteLine($"[{reporter.BattleId}] score now owner={owner} guest={guest}");
-        var score = new { resultCode = 1, battleNum = owner + guest + 1, ownerWin = owner, guestWin = guest };
-        await reporter.SendMsg("RoomNotify", score, withPlaySeq: false);
-        if (peer is not null) await peer.SendMsg("RoomNotify", score, withPlaySeq: false);
     }
 
-    // A socket close is the only disconnect signal the relay can trust, see DecideResult for a client's own claims. Only the
-    // survivor is written, since the closing session's writer is already completed
+    // The client dials again by itself. A game that was closed never does
+    public static TimeSpan ReturnWindow { get; set; } = TimeSpan.FromSeconds(30);
+    // In a room the client keeps dialing for this long before it gives up
+    public static TimeSpan RoomWindow { get; set; } = TimeSpan.FromSeconds(180);
+
+    public async Task Dropped(Session s)
+    {
+        var since = s.AwaySince;
+        bool Missing() => s.Away && s.AwaySince == since && _sessions.Has(s);
+        await InTurn(s, async () =>
+        {
+            // After a battle the client starts over instead of coming back
+            if (!s.Left && (!Over(s) || s.Behind) && !_sessions.Abandoned(s))
+            {
+                Console.WriteLine($"[{s.Id}] away, its seat is kept");
+                return;
+            }
+            await PeerClosed(s);
+            Gone(s);
+        });
+        // A match can start while the line is down, which changes the window
+        while (Missing() && DateTimeOffset.UtcNow - since < (s.MatchedSent ? ReturnWindow : RoomWindow)) await Task.Delay(200);
+        await InTurn(s, async () =>
+        {
+            if (!Missing()) return;
+            await PeerClosed(s);
+            Gone(s);
+            if (!s.MatchedSent && _sessions.Peer(s) is { MatchedSent: false } other) other.PeerLost = true;
+        });
+    }
+
+    // The other one can have pressed Ready while the line was down
+    public Task Returned(Session s) =>
+        InTurn(s, () => s is { Ready: true, RoomReadySent: false, MatchedSent: false, Left: false } ? MaybeRoomReady(s) : Task.CompletedTask);
+
+    public Task Joined(Session s) => InTurn(s, async () =>
+    {
+        try
+        {
+            foreach (var old in _sessions.ByBattle(s.BattleId))
+            {
+                if (old.Device.Length == 0 || old.Device != s.Device || !old.Away && !SessionManager.Silent(old)) continue;
+                await PeerClosed(old);
+                Gone(old);
+            }
+        }
+        finally
+        {
+            _sessions.Forget(s.BattleId, s.Device);
+            if (!LostSeat(s)) foreach (var other in _sessions.ByBattle(s.BattleId)) other.PeerLost = false;
+            _sessions.Add(s);
+        }
+    });
+
+    void Gone(Session s)
+    {
+        if (!_sessions.Remove(s)) return;
+        SessionGone(s);
+        Console.WriteLine($"[{s.Id}] gone");
+    }
+
+    // A line that stays down is the only disconnect signal the relay can trust, see DecideResult for a client's own claims
     public async Task PeerClosed(Session closed)
     {
+        // The room can be in a battle that this one has no part in
+        if (!closed.MatchedSent) return;
         Session? survivor;
         lock (_finishLock)
         {
             // no key = never reached Matched (lobby close), already true = finished normally
-            if (!_finished.TryGetValue(closed.BattleId, out var fin) || fin) return;
+            if (!_finished.TryGetValue(closed.BattleId, out var fin) || fin || _finishCode.ContainsKey(closed.Id)) return;
             survivor = _sessions.Peer(closed);
-            if (survivor is null) return;
+            if (survivor is not { MatchedSent: true }) return;
             _finished[closed.BattleId] = true;
             _finishCode[survivor.Id] = 201;
+            _finishCode[closed.Id] = 202;
         }
         Console.WriteLine($"[{closed.Id}] peer closed -> {survivor.Id} wins by disconnect");
         try
         {
             // self-relative: DisconnectWin is "you win, they dropped"
-            await survivor.SendAlive(peerOnline: false, peerGone: true);
+            survivor.SendAlive("OFFLINE");
             await survivor.SendMsg("BattleFinish", new { result = 201 });
-            await RecordWin(survivor, 201);
+            // kept for the case that it comes back after all
+            await closed.SendMsg("BattleFinish", new { result = 202 });
+            RecordWin(survivor, 201);
         }
         finally { EndShadow(survivor, 201); }
     }
@@ -2543,10 +2735,10 @@ public sealed class BattleHub
         return ids;
     }
 
-    readonly Dictionary<string, int> _deckSeed = new();
-    readonly Dictionary<string, int> _stableSeed = new(); // room -> the StableRandom stream both players share
+    readonly ConcurrentDictionary<string, int> _deckSeed = new();
+    readonly ConcurrentDictionary<string, int> _stableSeed = new(); // room -> the StableRandom stream both players share
 
-    // The seat and not the header viewer_id: a copied install sends one value for both, and both players would be dealt the
+    // the seat and not the header viewer_id: a copied install sends one value for both, and both players would be dealt the
     // same shuffle. It also survives a mid-battle reconnect, so the player keeps the deck it was dealt
     string DeckKey(Session s) => s.BattleId + (IsOwner(s) ? " owner" : " guest");
 
@@ -2615,11 +2807,11 @@ public sealed class BattleHub
         };
     }
 
-    // Followed by reference, since an earlier swap in the same flush can move a still-queued card. cardId is read fresh from
+    // followed by reference, since an earlier swap in the same flush can move a still-queued card. cardId is read fresh from
     // _ledger at swap time, so a card transformed while in the deck stays correct
     sealed class DeckCard { public int Index; }
 
-    // Bit-identical to the client's BattleManagerBase.XorShift. Do not change the arithmetic or GetChangeInt would drift
+    // bit-identical to the client's BattleManagerBase.XorShift. Do not change the arithmetic or GetChangeInt would drift
     sealed class XorShift
     {
         int w, x = 123456789, y = 987654321, z = 555555555;

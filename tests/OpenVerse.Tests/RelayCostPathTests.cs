@@ -28,7 +28,6 @@ public class RelayCostPathTests
     static void SetAuto(object obj, string prop, object val) =>
         obj.GetType().GetField($"<{prop}>k__BackingField", MF)!.SetValue(obj, val);
 
-    // The Session ctor needs a WebSocket, so this skips it and sets the three ids
     static Session MakeSession(SessionManager sessions, string id, string battleId, string viewerId)
     {
         var s = (Session)RuntimeHelpers.GetUninitializedObject(typeof(Session));
@@ -57,7 +56,7 @@ public class RelayCostPathTests
         public void Charge(Session s, JsonObject body) =>
             M("TrackHidden").Invoke(Hub, new object[] { s, body });
 
-        // same order as RelayBattle
+        // same order as PrepareForPeer
         public void Relay(Session s, JsonObject body)
         {
             M("TrackHidden").Invoke(Hub, new object[] { s, body });
@@ -81,7 +80,7 @@ public class RelayCostPathTests
         }
 
         public bool CostBlind(Session s) =>
-            ((HashSet<string>)GetField(Hub, "_costBlind")!).Contains(s.Id);
+            ((System.Collections.IDictionary)GetField(Hub, "_costBlind")!).Contains(s.Id);
 
         public void SetDeck(Session s, IEnumerable<int> idxs)
         {

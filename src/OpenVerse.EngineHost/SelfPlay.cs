@@ -193,7 +193,7 @@ public class HeadlessAI : SoloBattleEnemyAI
     public override VfxBase GetEmote(AIEmoteCmdType cmdType, AISituationInfo situation = null,
         ClassCharaPrm.EmotionType receivedEmoteType = ClassCharaPrm.EmotionType.NULL, int emoteInput = -1) => NullVfx.GetInstance();
 
-    // The stock timer on a stopwatch, since the shim steps WaitForSecondsRealtime as a single frame
+    // the stock timer on a stopwatch, since the shim steps WaitForSecondsRealtime as a single frame
     protected override IEnumerator WeakLogicTimerCoroutine()
     {
         _timeOverLogicSec = 0;
@@ -228,7 +228,7 @@ public class HeadlessAI : SoloBattleEnemyAI
         return "?";
     }
 
-    // Stepped a frame at a time, as the AI polls a search on its worker thread. Returns -1 when the turn did not finish
+    // stepped a frame at a time, as the AI polls a search on its worker thread. Returns -1 when the turn did not finish
     public int RunTurn(BattleManagerBase mgr, double maxSeconds, out string stuck, out string threwOn)
     {
         stuck = threwOn = null;
@@ -414,7 +414,7 @@ public class FrameScheduler
 
     readonly List<Handle> _live = new List<Handle>();
 
-    // Swallowed as the shim does, since most of them are presentation, but counted
+    // swallowed as the shim does, since most of them are presentation, but counted
     public static readonly Dictionary<string, int> Thrown = new Dictionary<string, int>();
     public static readonly Dictionary<string, string> Detail = new Dictionary<string, string>();
 

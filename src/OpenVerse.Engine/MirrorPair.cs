@@ -15,6 +15,7 @@ public sealed class MirrorPair : IDisposable
     public ShadowMirror B { get; }
 
     public bool Ready => A.Ready && B.Ready;
+    public bool Stuck => A.Stuck || B.Stuck;
     public string? Failure => A.Failure ?? B.Failure;
 
     MirrorPair(ShadowMirror a, ShadowMirror b) { A = a; B = b; }
@@ -36,7 +37,7 @@ public sealed class MirrorPair : IDisposable
                       int aClan = 0, int bClan = 0, int aSubClass = 10, int bSubClass = 10,
                       int[]? aSwap = null, int[]? bSwap = null)
     {
-        // Dummies because that is all its client knows, except the leader from oppoInfo. playerFirst is viewpoint-relative
+        // dummies because that is all its client knows, except the leader from oppoInfo. playerFirst is viewpoint-relative
         A.Begin(seed, aFirst, aDeck, Dummies(), aHand, bHand, log, aIdxSeed, bIdxSeed, aClan, bClan, aSubClass, bSubClass, aSwap);
         B.Begin(seed, !aFirst, bDeck, Dummies(), bHand, aHand, log, bIdxSeed, aIdxSeed, bClan, aClan, bSubClass, aSubClass, bSwap);
     }
@@ -60,11 +61,11 @@ public sealed class MirrorPair : IDisposable
         Receiver(fromA).Observe(uri, delivered ?? body, isPlayer: false, log);
     }
 
-    // Waited on so the next question sees the play done. After an unanswered snapshot the questions queue behind it anyway
+    // waited on so the next question sees the play done. After an unanswered snapshot the questions queue behind it anyway
     public void ObserveActor(string uri, JsonObject asSent, bool fromA, Action<string> log, bool wait = true)
     {
         Actor(fromA).Observe(uri, asSent, isPlayer: true, log);
-        if (wait) Actor(fromA).WaitIdle(10_000);
+        if (wait) Actor(fromA).CatchUp(10_000);
     }
 
     // The turn handoff reaches only the client taking the turn and is never relayed
@@ -110,6 +111,9 @@ public sealed class MirrorPair : IDisposable
     }
 
     public bool TryConsistency(bool fromA, out string code) => Actor(fromA).TryConsistency(out code);
+
+    // Codes come in pairs, a win on an odd number and the matching loss right behind it
+    public static int Reverse(int code) => code % 2 == 1 ? code + 1 : code - 1;
 
     public bool TryProject(bool fromA, int idx, out JsonObject entry) =>
         Actor(fromA).TryProject(isSelfPlayer: true, idx, out entry);

@@ -6,13 +6,14 @@ namespace OpenVerse.Common;
 // MutationAfterId is what the receiver checks an accelerate/crystallize play against, 0 for none. CharType is 1 follower,
 // 2/3 amulet, 4 spell. Clan is -1 when unknown, since 0 is neutral.
 // HandSelfCostChange (クレイグ) and HandSelfAttach (実りの参謀・ムニャール) change the card itself in hand and are never sent.
-// TargetsHand and DeckPowerup are effects a stock receiver hangs on every opponent card there, not only the picked ones
+// TargetsHand and DeckPowerup are effects a stock receiver hangs on every opponent card there, not only the picked ones.
+// FusionSkill is the place of the fusion skill on a card that also checks the rest of the hand, -1 for every other card
 public readonly record struct CardCost(int BaseCost, int SpellboostStep, int BaseAtk, int BaseLife, int MutationAfterId = 0,
     CountOnEvolve CountOnEvolve = CountOnEvolve.None, int OddChargeStep = 0, int EvenChargeAtk = 0,
     int CharType = 0, int[]? Tribes = null, int Clan = -1, bool HandSelfCostChange = false, bool HandSelfAttach = false,
-    bool TargetsHand = false, bool DeckPowerup = false);
+    bool TargetsHand = false, bool DeckPowerup = false, int FusionSkill = -1);
 
-// Counts a card in hand lowers on itself for each unit evolving on its owner's turn, which never reaches the wire
+// counts a card in hand lowers on itself for each unit evolving on its owner's turn, which never reaches the wire
 [Flags]
 public enum CountOnEvolve { None = 0, UnionBurst = 1, SkyboundArt = 2, SuperSkyboundArt = 4 }
 
@@ -20,7 +21,7 @@ public enum CountOnEvolve { None = 0, UnionBurst = 1, SkyboundArt = 2, SuperSkyb
 public static class CardCostMap
 {
     const int CardIdCol = 0, FoilCol = 4, CharTypeCol = 6, ClanCol = 7, TribeCol = 8, CostCol = 10, AtkCol = 11, LifeCol = 12,
-              SkillCol = 17, TimingCol = 18, TargetCol = 20, OptionCol = 21, PreprocessCol = 22;
+              SkillCol = 17, TimingCol = 18, ConditionCol = 19, TargetCol = 20, OptionCol = 21, PreprocessCol = 22;
 
     public static Dictionary<int, CardCost> Load(string dataDir)
     {
@@ -49,7 +50,7 @@ public static class CardCostMap
                     int.TryParse(f[CharTypeCol], out var ct) ? ct : 0,
                     f[TribeCol].Split(',').Select(t => int.TryParse(t, out var n) ? n : 0).Where(n => n > 0).ToArray(),
                     int.TryParse(f[ClanCol], out var cl) ? cl : -1, HandSelfCostChange(f), HandSelfAttach(f),
-                    TargetsHand(f[TargetCol]) || TargetsHand(f[OptionCol]), DeckPowerup(f));
+                    TargetsHand(f[TargetCol]) || TargetsHand(f[OptionCol]), DeckPowerup(f), FusionSkill(f));
             }
         }
         catch (Exception e)
@@ -124,6 +125,14 @@ public static class CardCostMap
     static readonly Regex HandTarget = new(@"(?<![a-z_])target=(hand|hand_other_self)(?![a-z_])", RegexOptions.Compiled);
 
     public static bool TargetsHand(string targets) => HandTarget.IsMatch(targets);
+
+    // The client puts a spell_charge of its own in front of every spell's skills
+    static int FusionSkill(List<string> f)
+    {
+        if (!Normal(f[ConditionCol]).Any(c => c.Contains(".hand_other_self.") || c.Contains(".hand_other_oldest."))) return -1;
+        var at = Array.IndexOf(Normal(f[SkillCol]), "fusion");
+        return at < 0 ? -1 : f[CharTypeCol] == "4" ? at + 1 : at;
+    }
 
     // both halves, since an evolved card's powerup reaches the deck the same way
     static bool DeckPowerup(List<string> f)

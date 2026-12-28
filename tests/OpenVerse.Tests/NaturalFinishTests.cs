@@ -1,12 +1,12 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Nodes;
 using OpenVerse.Battle;
 using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-// Nobody reports a natural lethal, so the relay calls it off the leader life it tracks. It holds the result until the
-// action closes, or the loser's battle ends before the killing blow is shown
+// Nobody reports a natural lethal in time, so the relay calls it off the leader life it tracks
 [Collection("Sqlite")]
 public class NaturalFinishTests
 {
@@ -35,9 +35,17 @@ public class NaturalFinishTests
         public void Hold(Session s, int reporterCode, int peerCode) =>
             typeof(BattleHub).GetMethod("HoldVerdict", MF)!.Invoke(Hub, [s, reporterCode, peerCode]);
 
+        public void Sent(Session s, string order) =>
+            typeof(BattleHub).GetMethod("TrackVitals", MF)!.Invoke(Hub, [s, new JsonObject { ["orderList"] = JsonNode.Parse(order) }]);
+
+        public void TurnOf(Session s) =>
+            ((System.Collections.Concurrent.ConcurrentDictionary<string, Session>)Field(Hub, "_turnOwner"))[s.BattleId] = s;
+
+        public (int, int)? Outcome(Session s) => ((int, int)?)typeof(BattleHub).GetMethod("Outcome", MF)!.Invoke(Hub, [s]);
+
         public int HeldCount => ((System.Collections.IDictionary)Field(Hub, "_pendingFinish")).Count;
 
-        // set only once BattleFinish has gone out
+        // set right before BattleFinish goes out
         public bool Decided => ((System.Collections.IDictionary)Field(Hub, "_finished")).Count > 0;
     }
 
@@ -62,6 +70,39 @@ public class NaturalFinishTests
 
         Assert.Equal(1, r.HeldCount);
         Assert.False(r.Decided);
+    }
+
+    // The player who is not on turn reports the end
+    [Theory]
+    [InlineData("[{\"deckOut\":{\"isSelf\":1}}]", 103, 104)]
+    [InlineData("[{\"deckOut\":{\"isSelf\":0}}]", 104, 103)]
+    // Spartacus turns a deck-out into a win for the player who played him
+    [InlineData("[{\"reverseDeckOut\":{\"isSelf\":1}},{\"deckOut\":{\"isSelf\":1}}]", 104, 103)]
+    [InlineData("[{\"reverseDeckOut\":{\"isSelf\":0}},{\"deckOut\":{\"isSelf\":0}}]", 103, 104)]
+    [InlineData("[{\"reverseDeckOut\":{\"isSelf\":0}},{\"deckOut\":{\"isSelf\":1}}]", 103, 104)]
+    [InlineData("[{\"specialWin\":{\"isSelf\":1}}]", 108, 107)]
+    // Both decks run out at once, in A's turn
+    [InlineData("[{\"deckOut\":{\"isSelf\":1}},{\"deckOut\":{\"isSelf\":0}}]", 103, 104)]
+    [InlineData("[{\"reverseDeckOut\":{\"isSelf\":1}},{\"deckOut\":{\"isSelf\":1}},{\"deckOut\":{\"isSelf\":0}}]", 104, 103)]
+    [InlineData("[{\"reverseDeckOut\":{\"isSelf\":0}},{\"deckOut\":{\"isSelf\":1}},{\"deckOut\":{\"isSelf\":0}}]", 103, 104)]
+    [InlineData("[{\"playerParam\":{\"isSelf\":0,\"damage\":20}}]", 102, 101)]
+    [InlineData("[{\"playerParam\":{\"isSelf\":1,\"damage\":20}}]", 101, 102)]
+    public void TheReportSaysThatItEndedAndTheBoardSaysWhoLost(string sentByA, int toB, int toA)
+    {
+        var r = NewRig();
+        r.TurnOf(r.A);
+        r.Sent(r.A, sentByA);
+
+        Assert.Equal((toB, toA), r.Outcome(r.B));
+    }
+
+    [Fact]
+    public void ABoardWithoutALoserSaysSo()
+    {
+        var r = NewRig();
+        r.Sent(r.A, """[{"playerParam":{"isSelf":0,"damage":19}}]""");
+
+        Assert.Null(r.Outcome(r.B));
     }
 
     [Fact]

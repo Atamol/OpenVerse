@@ -7,12 +7,10 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
-public class BattleServerTests : IClassFixture<WebApplicationFactory<BattleServer>>
+public class BattleServerTests : IClassFixture<WebApplicationFactory<Program>>
 {
-    static BattleServerTests() => Environment.SetEnvironmentVariable("OPENVERSE_ROOMS_KEY", "a key");
-
-    readonly WebApplicationFactory<BattleServer> _f;
-    public BattleServerTests(WebApplicationFactory<BattleServer> f) => _f = f;
+    readonly WebApplicationFactory<Program> _f;
+    public BattleServerTests(WebApplicationFactory<Program> f) => _f = f;
 
     async Task<(WebSocket, string open, string connect)> ConnectAsync(string battleId, string viewerId)
     {
@@ -105,7 +103,8 @@ public class BattleServerTests : IClassFixture<WebApplicationFactory<BattleServe
         var json = BattleCodec.DecodeMsg(chunk);
         var node = JsonNode.Parse(json);
         Assert.Equal("InitNetwork", node?["uri"]?.GetValue<string>());
-        Assert.Equal(1, node?["playSeq"]?.GetValue<int>());
+        // The client never counts this one, and would wait for it before anything with a higher number
+        Assert.Null(node?["playSeq"]);
     }
 
     [Fact]
@@ -120,15 +119,18 @@ public class BattleServerTests : IClassFixture<WebApplicationFactory<BattleServe
     }
 
     [Fact]
-    public async Task RoomCreateAcksWithResultCode()
+    public async Task RoomCreateIsAckedAndEchoed()
     {
         var (ws, _, _) = await ConnectAsync("room-create-b", "1001");
         await SendText(ws, "451-5[\"msg\",{\"_placeholder\":true,\"num\":0}]");
         await SendBinary(ws, BattleCodec.EncodeMsg("{\"uri\":\"RoomCreate\",\"pubSeq\":1}"));
 
+        Assert.Equal("435[1]", await ReceiveText(ws));
+        await ReceiveText(ws);
+        var echo = JsonNode.Parse(BattleCodec.DecodeMsg(await ReceiveBinary(ws)));
         // ReceiveNodeResultCode.Success is 1, not 0
-        var ack = await ReceiveText(ws);
-        Assert.Equal("435[1,{\"resultCode\":1}]", ack);
+        Assert.Equal(1, echo?["resultCode"]?.GetValue<int>());
+        Assert.Equal(1, echo?["playSeq"]?.GetValue<int>());
     }
 
     // RoomEntry does not fire Matched, which waits for both decks and Ready
@@ -140,7 +142,7 @@ public class BattleServerTests : IClassFixture<WebApplicationFactory<BattleServe
 
         await SendText(wsA, "451-1[\"msg\",{\"_placeholder\":true,\"num\":0}]");
         await SendBinary(wsA, BattleCodec.EncodeMsg("{\"uri\":\"RoomCreate\",\"pubSeq\":1}"));
-        Assert.Equal("431[1,{\"resultCode\":1}]", await ReceiveText(wsA));
+        Assert.Equal("431[1]", await ReceiveText(wsA));
         // The owner's room UI waits to get its own RoomCreate back
         Assert.StartsWith("451-", await ReceiveText(wsA));
         var createEcho = JsonNode.Parse(BattleCodec.DecodeMsg(await ReceiveBinary(wsA)));
@@ -148,7 +150,7 @@ public class BattleServerTests : IClassFixture<WebApplicationFactory<BattleServe
 
         await SendText(wsB, "451-2[\"msg\",{\"_placeholder\":true,\"num\":0}]");
         await SendBinary(wsB, BattleCodec.EncodeMsg("{\"uri\":\"RoomEntry\",\"pubSeq\":1}"));
-        Assert.Equal("432[1,{\"resultCode\":1}]", await ReceiveText(wsB));
+        Assert.Equal("432[1]", await ReceiveText(wsB));
         await ReceiveText(wsB);
         var entryEcho = JsonNode.Parse(BattleCodec.DecodeMsg(await ReceiveBinary(wsB)));
         Assert.Equal("RoomEntry", entryEcho?["uri"]?.GetValue<string>());
@@ -166,10 +168,14 @@ public class BattleServerTests : IClassFixture<WebApplicationFactory<BattleServe
         var (wsA, _, _) = await ConnectAsync("leave-b", "1003");
         var (wsB, _, _) = await ConnectAsync("leave-b", "1004");
 
+        // A socket is nobody's until its first event
+        await SendText(wsA, "451-1[\"msg\",{\"_placeholder\":true,\"num\":0}]");
+        await SendBinary(wsA, BattleCodec.EncodeMsg("{\"uri\":\"Unknown\",\"pubSeq\":1}"));
+        Assert.Equal("431[1]", await ReceiveText(wsA));
+
         await SendText(wsB, "451-1[\"msg\",{\"_placeholder\":true,\"num\":0}]");
         await SendBinary(wsB, BattleCodec.EncodeMsg("{\"uri\":\"Leave\",\"pubSeq\":1}"));
-        var ackB = await ReceiveText(wsB);
-        Assert.Equal("431[1,{\"resultCode\":1}]", ackB);
+        Assert.Equal("431[1]", await ReceiveText(wsB));
 
         var pushA = await ReceiveText(wsA);
         var chunkA = await ReceiveBinary(wsA);
@@ -184,15 +190,15 @@ public class BattleServerTests : IClassFixture<WebApplicationFactory<BattleServe
         var (wsA, _, _) = await ConnectAsync("judge-b", "2001");
         var (wsB, _, _) = await ConnectAsync("judge-b", "2002");
 
-        static async Task Report(WebSocket ws, int seq)
+        static async Task Report(WebSocket ws)
         {
-            await SendText(ws, $"451-{seq}[\"msg\",{{\"_placeholder\":true,\"num\":0}}]");
+            await SendText(ws, "451-[\"msg\",{\"_placeholder\":true,\"num\":0}]");
             await SendBinary(ws, BattleCodec.EncodeMsg("{\"uri\":\"JudgeResult\",\"log\":777}"));
         }
 
         // One report is not enough, since the other client may still be playing
-        await Report(wsA, 1);
-        await Report(wsB, 2);
+        await Report(wsA);
+        await Report(wsB);
 
         foreach (var ws in new[] { wsA, wsB })
         {
@@ -204,38 +210,14 @@ public class BattleServerTests : IClassFixture<WebApplicationFactory<BattleServe
 
     // Both clients drop and redial between a battle and the room, so an empty room stays listed for a while
     [Fact]
-    public async Task TheRoomsAreThoseSomeoneIsInOrJustLeft()
+    public void TheRoomsAreThoseSomeoneIsInOrJustLeft()
     {
-        async Task<JsonObject> Rooms()
-        {
-            var req = new HttpRequestMessage(HttpMethod.Get, "/rooms");
-            req.Headers.Add("X-Rooms-Key", "a key");
-            using var res = await _f.CreateClient().SendAsync(req);
-            return JsonNode.Parse(await res.Content.ReadAsStringAsync())!.AsObject();
-        }
-        static bool Has(JsonObject o, string id) => o["present"]!.AsArray().Any(x => (string)x! == id);
-
-        Assert.False(Has(await Rooms(), "rooms-1"));
-        var (ws, _, _) = await ConnectAsync("rooms-1", "1");
-        var on = await Rooms();
-        Assert.True(Has(on, "rooms-1"));
-        Assert.Empty(on["playing"]!.AsArray());
-        Assert.True(on.ContainsKey("max"));
-
-        await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-        await Task.Delay(200);
-        Assert.True(Has(await Rooms(), "rooms-1"));
-    }
-
-    // The ids let anyone walk into the rooms they name
-    [Theory]
-    [InlineData(null)]
-    [InlineData("a guess")]
-    public async Task TheRoomsAreNotForAnyoneWithoutTheKey(string? key)
-    {
-        var req = new HttpRequestMessage(HttpMethod.Get, "/rooms");
-        if (key is not null) req.Headers.Add("X-Rooms-Key", key);
-        using var res = await _f.CreateClient().SendAsync(req);
-        Assert.Equal(System.Net.HttpStatusCode.NotFound, res.StatusCode);
+        var sessions = new SessionManager();
+        var s = new Session(null!, "rooms-1", "1");
+        Assert.Empty(sessions.Rooms());
+        sessions.Add(s);
+        Assert.Equal(["rooms-1"], sessions.Rooms());
+        sessions.Remove(s);
+        Assert.Equal(["rooms-1"], sessions.Rooms());
     }
 }

@@ -82,7 +82,7 @@ public static class BoardView
 
     enum Detail { Id, Gone, Full }
 
-    // Apart from Side, so a new key here moves none of the checks built on it
+    // apart from Side, so a new key here moves none of the checks built on it
     public static Dictionary<string, string> Cards(BattlePlayerBase p, bool own)
     {
         var d = new Dictionary<string, string>();
@@ -206,7 +206,7 @@ public static class HeadlessCards
 {
     static int _forecastIndex = 100000;
 
-    // From a patched catch in SequentialVfxPlayer.Update. A received play runs inside one, so a throw loses it unseen
+    // from a patched catch in SequentialVfxPlayer.Update. A received play runs inside one, so a throw loses it unseen
     public static readonly Dictionary<string, int> Swallowed = new Dictionary<string, int>();
 
     public static void Swallow(Exception e)
@@ -215,7 +215,7 @@ public static class HeadlessCards
         lock (Swallowed) Swallowed[key] = Swallowed.TryGetValue(key, out var n) ? n + 1 : 1;
     }
 
-    // From a patched catch in EnemyAI_Play.CalcMostValuableHandPtnJob, after which the AI plays no hand card that turn
+    // from a patched catch in EnemyAI_Play.CalcMostValuableHandPtnJob, after which the AI plays no hand card that turn
     public static readonly Dictionary<string, int> AIJobThrown = new Dictionary<string, int>();
 
     public static void AIJobThrew(Exception e)
@@ -288,7 +288,7 @@ public static class HeadlessCards
     static volatile Evolving _evolving;
 
     // GetBurialRiteCount reads the evolve skills only while the evolve UI holds this flag, which the AI never raises.
-    // Matched by Index, since the AI's lookahead clones are other objects
+    // The card is matched by Index, since the AI's lookahead clones are other objects
     public static bool EvolveSelecting(Wizard.Battle.View.IPlayerView view, BattleCardBase card)
     {
         if (view != null && view._isEvolutionSkillSelect) return true;
@@ -302,7 +302,7 @@ public static class HeadlessCards
     public static void AIEvolving(BattleCardBase card) =>
         _evolving = card != null ? new Evolving { Index = card.Index, IsPlayer = card.IsPlayer } : null;
 
-    // Lowered before OperateMgr.EvolutionCard, as the UI does, so the evolve itself runs on the stock count
+    // lowered before OperateMgr.EvolutionCard, as the UI does, so the evolve itself runs on the stock count
     public static void AIEvolved() => _evolving = null;
 
     // The AI can come back with no pick for a play that needs one. A person cannot send that, and the stock receiver
@@ -347,7 +347,7 @@ public static class HeadlessCards
     }
 
     // Tags go on in hand, where an IS_ON_FIELD one makes no activate counter. IS_SKILL_OCCURRED then stays false for a
-    // card the lookahead plays, and Master Cock's healHeal (ai_ally_common_21_5) heals forever
+    // card the lookahead plays, and Master Chef's healHeal (ai_ally_common_21_5) heals forever
     public static void AICounters(AIVirtualCard card)
     {
         if (card == null || !card.IsOnField) return;

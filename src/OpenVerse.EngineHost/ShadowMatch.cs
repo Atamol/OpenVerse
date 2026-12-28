@@ -240,6 +240,9 @@ namespace OpenVerse.EngineHost
         public static void Close(int handle)
         {
             _live.Remove(handle);
+            // Each battle leaves a callback here that keeps it alive. The stock code throws without a screen before it drops them
+            var ui = UIManager.GetInstance();
+            if (ui != null) typeof(UIManager).GetField("m_OnFinishChangeView", Any).SetValue(ui, null);
         }
 
         public static int LiveCount => _live.Count;
@@ -285,6 +288,7 @@ namespace OpenVerse.EngineHost
             Headless.SeedInstance(mgr.BattleUIContainer, 2);
             mgr.BtlUIContainer = new UnityEngine.GameObject("BtlUI");
             mgr.BtlContainer = new UnityEngine.GameObject("Btl");
+            mgr.Battle3DContainer = new UnityEngine.GameObject("Battle3D");
             mgr.DetailMgr.DetailPanelControl = new HeadlessDetailPanelControl();
             HeadlessFix.Apply(mgr);
 
@@ -584,7 +588,7 @@ namespace OpenVerse.EngineHost
             var r = new Dictionary<string, object>();
             if (!Trusted) return r;
             BattlePlayerBase side = isSelfPlayer ? (BattlePlayerBase)Mgr.BattlePlayer : Mgr.BattleEnemy;
-            // In the order ReplaceReceivedCard searches. The necromance zone has no NetworkCardPlaceState
+            // in the order ReplaceReceivedCard searches. The necromance zone has no NetworkCardPlaceState
             foreach (var (zone, place) in new (IEnumerable<BattleCardBase>, int)[]
                      { (side.DeckCardList, 0), (side.HandCardList, HandZone), (side.CemeteryList, 30), (side.NecromanceZoneList, -1),
                        (side.ReservedCardList, 80), (side.BanishList, 40), (side.InPlayCards, FieldZone) })
@@ -639,8 +643,8 @@ namespace OpenVerse.EngineHost
 
         static readonly FieldInfo HeldBuffs = typeof(SkillBase).GetField("buffInfoContainer", BindingFlags.NonPublic | BindingFlags.Instance);
 
-        // the price once lapsing changes (turn_end_stop and the like) are gone. Null where a change cannot be told apart,
-        // or where the price now says nothing about it: a fold clipped at 0, a half, or a lapsing set over one that stays
+        // the price once lapsing changes (turn_end_stop and the like) are gone. It is null where a change cannot be told
+        // apart, or where the price now says nothing about it: a fold clipped at 0, a half, or a lapsing set over one that stays
         static int? Lasting(BattleCardBase c)
         {
             var lapsing = new List<ICardCostModifier>();
@@ -673,7 +677,7 @@ namespace OpenVerse.EngineHost
             return cost;
         }
 
-        // In BuffInfo order, as the receiver puts a rebuilt buff at its place in the list and attaches in list order. An
+        // in BuffInfo order, as the receiver puts a rebuilt buff at its place in the list and attaches in list order. An
         // attach with no BuffInfo keeps its place among the attaches, as in the client's RegisterUnapproved
         static void Attaches(BattleCardBase c, ISkillApplyInformation info, Dictionary<string, object> r)
         {
@@ -741,7 +745,7 @@ namespace OpenVerse.EngineHost
             s.SkillPrm?.ownerCard == c && s.ApplyingTargetFilter is SkillTargetHandSelfFilter
             && (s.OnWhenDraw != 0 || turnEnd && s.OnSelfTurnEndStart != 0);
 
-        // What a hand card gave itself at its owner's turn end (実りの参謀・ムニャール). IsUnapprovedTarget sends only the
+        // what a hand card gave itself at its owner's turn end (実りの参謀・ムニャール). IsUnapprovedTarget sends only the
         // when_draw kind, so these reach the peer no other way. Their order is the fanfare order there
         static string SelfAttached(BattleCardBase c)
         {

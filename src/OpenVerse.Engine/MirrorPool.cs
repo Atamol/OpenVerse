@@ -5,7 +5,7 @@ namespace OpenVerse.Engine;
 // Booting a pair costs an engine's startup, so they are pooled and reused, and free memory limits how many there can be
 public sealed class MirrorPool : IDisposable
 {
-    // A pair ends up holding 190 to 260 MB under the server GC
+    // A pair late in its match holds 150 to 190 MB, and more until the GC gets to it
     public const long PairBytes = 250L << 20;
     // before its first match
     const long BootBytes = 130L << 20;
@@ -85,7 +85,13 @@ public sealed class MirrorPool : IDisposable
     {
         if (!_out.TryRemove(battleId, out var pair)) return;
         pair.End((_, _, _) => { });
-        _idle.Add(pair);
+        if (!pair.Stuck) { _idle.Add(pair); return; }
+        _ = Task.Run(() =>
+        {
+            if (pair.WaitIdle()) { _idle.Add(pair); return; }
+            Interlocked.Decrement(ref _built);
+            Console.WriteLine($"MirrorPool: a pair of room {battleId} hangs and is not used again");
+        });
     }
 
     public void Dispose()

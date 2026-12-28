@@ -1,4 +1,3 @@
-using System.Net.WebSockets;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using OpenVerse.Battle;
@@ -16,7 +15,7 @@ public class MulliganSwapTests
         public BattleHub Hub = null!;
         public Session A = null!, B = null!;
 
-        // SendMsg only queues frames, so the null socket is never touched
+        // Without a link the sends stay in the session
         static Session Seat(SessionManager sessions, string viewer)
         {
             var s = new Session(null!, "battle1", viewer);
@@ -37,21 +36,13 @@ public class MulliganSwapTests
             return r;
         }
 
-        public Task Send(Session s, string json) => Hub.Dispatch(s, "Swap", JsonNode.Parse(json), ackId: null);
+        public Task Send(Session s, string json) => Hub.Dispatch(s, "Swap", JsonNode.Parse(json));
 
         public static List<JsonObject> Sent(Session s)
         {
-            var channel = typeof(Session).GetField("_outgoing", MF)!.GetValue(s)!;
-            var reader = channel.GetType().GetProperty("Reader")!.GetValue(channel)!;
-            var tryRead = reader.GetType().GetMethod("TryRead")!;
-            var found = new List<JsonObject>();
-            var args = new object?[1];
-            while ((bool)tryRead.Invoke(reader, args)!)
-            {
-                var frame = args[0]!;
-                if ((WebSocketMessageType)frame.GetType().GetProperty("Type")!.GetValue(frame)! == WebSocketMessageType.Binary)
-                    found.Add(JsonNode.Parse(BattleCodec.DecodeMsg((byte[])frame.GetType().GetProperty("Data")!.GetValue(frame)!))!.AsObject());
-            }
+            var kept = (List<(int Seq, string Json)>)typeof(Session).GetField("_unconfirmed", MF)!.GetValue(s)!;
+            var found = kept.Select(m => JsonNode.Parse(m.Json)!.AsObject()).ToList();
+            kept.Clear();
             return found;
         }
     }

@@ -1,29 +1,31 @@
-using System.Net.WebSockets;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Threading.Channels;
 using OpenVerse.Common;
 
 namespace OpenVerse.Battle;
 
+// Outlives its Link. Both sides number their messages, so whatever a broken line swallowed is sent again on the next one
 public sealed class Session
 {
     public string Id { get; } = Guid.NewGuid().ToString("N")[..12];
     public string BattleId { get; }
     public string ViewerId { get; }
     public string RemoteIp { get; init; } = "";
-    public int PingIntervalMs { get; init; } = 2000;
-    public int PingTimeoutMs { get; init; } = 5000;
+    // the client's UDID, since two installs can send the same viewer id
+    public string Device { get; init; } = "";
+    public DateTimeOffset Since { get; } = DateTimeOffset.UtcNow;
     public bool Loaded { get; set; }
     public bool MulliganDone { get; set; }
     public bool Ready { get; set; }
+    public bool RoomReadySent { get; set; }
     public bool InitBattleSent { get; set; }
     public bool MatchedSent { get; set; }
-    // A pulled cable does not close a TCP socket, so PeerClosed can come minutes late or never
     public DateTimeOffset LastHeard { get; set; } = DateTimeOffset.UtcNow;
     public bool BattleStartSent { get; set; }
     public bool DealSent { get; set; }
+    public DateTimeOffset LastEcho { get; set; }
+    // The battle has a result, but this client has not seen yet how it came about
+    public bool Behind { get; set; }
     // Deck cards are indexed 1..40, so the opening hand is 1-3 and redraws start at 4
     public int NextDeckIdx { get; set; } = 4;
     // hand position -> replacement deck slot
@@ -31,199 +33,163 @@ public sealed class Session
     // the Swap's idxList as sent, which is the order the returned cards went back into the deck
     public List<int>? SwapOrder { get; set; }
 
-    public static readonly bool Chatty =
-        Environment.GetEnvironmentVariable("OPENVERSE_LOG_FRAMES")?.Trim().ToLowerInvariant() is "1" or "true" or "on";
+    public bool Entered { get; set; }
+    public bool Left { get; set; }
+    // It came into the room while the owner was still in the last match, so the owner has yet to hear of it
+    public bool Unannounced { get; set; }
+    public bool PeerLost { get; set; }
+    // back from a battle, where the client shows its last opponent again whether anybody is there or not
+    public bool ShowsLastPeer { get; set; }
+    public bool Away { get; private set; }
+    public DateTimeOffset AwaySince { get; private set; }
 
-    static bool Keepalive(string text) =>
-        text.StartsWith('2') || text.StartsWith('3') || text.Contains("\"alive\"", StringComparison.Ordinal);
-
-    readonly WebSocket _ws;
-    readonly Channel<Frame> _outgoing = Channel.CreateUnbounded<Frame>();
+    readonly object _gate = new();
+    Link? _link;
     int _playSeq;
+    int? _pubSeq;
+    // Seq is 0 for a message that has no playSeq
+    readonly List<(int Seq, string Json)> _unconfirmed = new();
 
-    public event Action<Session, SocketPacket, byte[][]>? OnEvent;
-    public event Action<Session, string, JsonNode?, int?>? OnMsg;
+    public event Action<Session, string, JsonNode?>? OnMsg;
     public event Action<Session>? OnAliveEmit;
 
-    readonly record struct Frame(WebSocketMessageType Type, byte[] Data);
-
-    public Session(WebSocket ws, string battleId, string viewerId)
+    public Session(Link link, string battleId, string viewerId)
     {
-        _ws = ws;
+        _link = link;
         BattleId = battleId;
         ViewerId = viewerId;
     }
 
-    public async Task Run(CancellationToken ct)
+    // The client drops the messages it already has
+    public int Attach(Link link, int currentSeq)
     {
-        await SendText($"0{{\"sid\":\"{Id}\",\"upgrades\":[],\"pingInterval\":{PingIntervalMs},\"pingTimeout\":{PingTimeoutMs},\"maxPayload\":1000000}}", ct);
-        await SendText("40", ct);
-
-        var writer = WriteLoop(ct);
-        try { await ReadLoop(ct); }
-        finally { _outgoing.Writer.Complete(); await writer; }
-    }
-
-    async Task ReadLoop(CancellationToken ct)
-    {
-        var buf = new byte[65536];
-        var pending = new List<byte[]>();
-        int expected = 0;
-        SocketPacket? pendingPacket = null;
-
-        while (_ws.State == WebSocketState.Open)
+        lock (_gate)
         {
-            using var ms = new MemoryStream();
-            WebSocketReceiveResult r;
-            do
-            {
-                r = await _ws.ReceiveAsync(buf, ct);
-                if (r.MessageType == WebSocketMessageType.Close) return;
-                ms.Write(buf, 0, r.Count);
-            } while (!r.EndOfMessage);
-
-            var frame = ms.ToArray();
-            if (r.MessageType == WebSocketMessageType.Text)
-            {
-                var text = Encoding.UTF8.GetString(frame);
-                if (Chatty || !Keepalive(text)) Console.WriteLine($"[{Id}] << {text}");
-                var ep = EnginePacket.ParseText(text);
-                switch (ep.Type)
-                {
-                    case EngineType.Ping:
-                        await SendText("3" + ep.Text, ct);
-                        break;
-                    case EngineType.Message:
-                        var sp = SocketPacket.ParseText(ep.Text);
-                        if (sp.Attachments == 0)
-                            Dispatch(sp, Array.Empty<byte[]>());
-                        else
-                        {
-                            pendingPacket = sp;
-                            expected = sp.Attachments;
-                            pending.Clear();
-                        }
-                        break;
-                }
-            }
-            else
-            {
-                if (Chatty) Console.WriteLine($"[{Id}] << <binary {frame.Length}B>");
-                pending.Add(frame);
-                if (pendingPacket is not null && pending.Count == expected)
-                {
-                    Dispatch(pendingPacket, pending.ToArray());
-                    pendingPacket = null;
-                    pending.Clear();
-                }
-            }
+            _link?.Drop();
+            (_link, Away) = (link, false);
+            Confirm(currentSeq);
+            foreach (var (_, json) in _unconfirmed) Push(link, "synchronize", json);
+            return _unconfirmed.Count;
         }
     }
 
-    void Dispatch(SocketPacket sp, byte[][] binaries)
+    public bool Detach(Link link)
     {
-        // The Gungnir heartbeat never reaches the hub, so a live but idle peer would look silent from there
-        LastHeard = DateTimeOffset.UtcNow;
-        OnEvent?.Invoke(this, sp, binaries);
-        if (sp.EventName == "alive")
+        lock (_gate)
         {
-            if (sp.AckId is int aliveAckId) _ = SendAck(aliveAckId, 0);
-            OnAliveEmit?.Invoke(this);
-            return;
-        }
-        if (sp.EventName == "hand")
-        {
-            if (sp.AckId is int handAckId && binaries.Length > 0)
-            {
-                try { _ = SendAck(handAckId, BattleCodec.DecodeHandPubSeq(binaries[0])); }
-                catch (Exception e) { Console.WriteLine($"[{Id}] hand decode failed: {e.Message}"); }
-            }
-            return;
-        }
-        if (sp.EventName == "msg" && binaries.Length > 0)
-        {
-            try
-            {
-                var json = BattleCodec.DecodeMsg(binaries[0]);
-                var node = JsonNode.Parse(json);
-                var uri = node?["uri"]?.GetValue<string>() ?? "";
-                OnMsg?.Invoke(this, uri, node, sp.AckId);
-            }
-            catch (Exception e) { Console.WriteLine($"[{Id}] msg decode failed: {e.Message}"); }
+            if (_link != link) return false;
+            (_link, Away, AwaySince) = (null, true, DateTimeOffset.UtcNow);
+            return true;
         }
     }
 
-    async Task WriteLoop(CancellationToken ct)
+    void Confirm(int currentSeq)
+    {
+        lock (_gate) _unconfirmed.RemoveAll(m => m.Seq > 0 && m.Seq <= currentSeq);
+    }
+
+    // A hand emit is a bare list with the UDID in third place
+    public static (string Uri, string Device, int CurrentSeq) Head(SocketPacket packet, byte[][] binaries)
     {
         try
         {
-            await foreach (var f in _outgoing.Reader.ReadAllAsync(ct))
-                await _ws.SendAsync(f.Data, f.Type, true, ct);
+            if (packet.EventName == "hand" && binaries.Length > 0)
+                return ("", BattleCodec.DecodeHand(binaries[0])[2]?.ToString() ?? "", 0);
+            if (packet.EventName is "msg" or "alive" && binaries.Length > 0 && JsonNode.Parse(BattleCodec.DecodeMsg(binaries[0])) is JsonObject body)
+                return (body["uri"]?.ToString() ?? "", body["uuid"]?.ToString() ?? "", int.TryParse(body["currentSeq"]?.ToString(), out var seq) ? seq : 0);
         }
-        catch (OperationCanceledException) { }
+        catch (Exception e) { Console.WriteLine($"{packet.EventName} decode failed: {e.Message}"); }
+        return ("", "", 0);
     }
 
-    Task SendText(string s, CancellationToken ct)
+    public void Receive(Link link, SocketPacket packet, byte[][] binaries)
     {
-        if (Chatty || !Keepalive(s)) Console.WriteLine($"[{Id}] >> {s}");
-        return _outgoing.Writer.WriteAsync(new Frame(WebSocketMessageType.Text, Encoding.UTF8.GetBytes(s)), ct).AsTask();
+        // The Gungnir heartbeat never reaches the hub, so a live but idle peer would look silent from there
+        LastHeard = DateTimeOffset.UtcNow;
+        void Ack(int number) { if (packet.AckId is int id) link.Send("4" + SocketPacket.Ack(id, [number]).Serialize()); }
+
+        switch (packet.EventName)
+        {
+            case "alive":
+                Confirm(Head(packet, binaries).CurrentSeq);
+                Ack(0);
+                OnAliveEmit?.Invoke(this);
+                break;
+            // Only the kinds that want an ack carry a number
+            case "hand" when packet.AckId is not null && binaries.Length > 0:
+                try
+                {
+                    var number = BattleCodec.DecodeHandPubSeq(binaries[0]);
+                    IsNew(number);
+                    Ack(number);
+                }
+                catch (Exception e) { Console.WriteLine($"[{Id}] hand decode failed: {e.Message}"); }
+                break;
+            case "msg" when binaries.Length > 0:
+                try
+                {
+                    var body = JsonNode.Parse(BattleCodec.DecodeMsg(binaries[0]));
+                    var number = body?["pubSeq"]?.GetValue<int>() ?? 0;
+                    // The client waits for this before it sends its next one, and stops listening after three seconds
+                    Ack(number);
+                    if (IsNew(number)) OnMsg?.Invoke(this, body?["uri"]?.GetValue<string>() ?? "", body);
+                    else Console.WriteLine($"[{Id}] pubSeq {number} again, only acked");
+                }
+                catch (Exception e) { Console.WriteLine($"[{Id}] msg decode failed: {e.Message}"); }
+                break;
+        }
     }
 
-    Task SendBinary(byte[] data, CancellationToken ct)
+    // A message without a number is never sent twice
+    bool IsNew(int pubSeq)
     {
-        if (Chatty) Console.WriteLine($"[{Id}] >> <binary {data.Length}B>");
-        return _outgoing.Writer.WriteAsync(new Frame(WebSocketMessageType.Binary, data), ct).AsTask();
+        if (pubSeq <= 0) return true;
+        lock (_gate)
+        {
+            if (pubSeq <= _pubSeq) return false;
+            _pubSeq = pubSeq;
+            // The client sends nothing new before it has these
+            _unconfirmed.RemoveAll(m => m.Seq == 0);
+            return true;
+        }
     }
 
-    public async Task SendMsg(string uri, object payload, bool withPlaySeq = true, CancellationToken ct = default)
+    public Task SendMsg(string uri, object payload, bool withPlaySeq = true)
     {
         var envelope = new JsonObject { ["uri"] = uri };
         var body = JsonNode.Parse(JsonSerializer.Serialize(payload)) as JsonObject;
         if (body is not null) foreach (var (k, v) in body) if (k != "uri") envelope[k] = v?.DeepClone();
-        // With a playSeq the client stocks RoomCreate, RoomEntry and the like and never hands them on, since
-        // IsMatchingURI lets only InitBattle, InitRoomBattle, Matched and InitNetwork past
-        if (withPlaySeq) envelope["playSeq"] = Interlocked.Increment(ref _playSeq);
-        Console.WriteLine($"[{Id}] send {uri}: {envelope.ToJsonString()}");
-        var chunk = BattleCodec.EncodeMsg(envelope.ToJsonString());
-        var packet = new SocketPacket
+        lock (_gate)
         {
-            Type = SocketType.BinaryEvent,
-            Attachments = 1,
-            Payload = "[\"synchronize\",{\"_placeholder\":true,\"num\":0}]",
-        };
-        await SendText("4" + packet.Serialize(), ct);
-        await SendBinary(chunk, ct);
+            var seq = withPlaySeq ? ++_playSeq : 0;
+            if (seq > 0) envelope["playSeq"] = seq;
+            var json = envelope.ToJsonString();
+            Console.WriteLine($"[{Id}] {(Away ? "keep" : "send")} {uri}: {json}");
+            // The client waits for these two. Whatever else has no number is worth nothing later
+            if (seq > 0 || uri is "InitNetwork" or "BattleStart") _unconfirmed.Add((seq, json));
+            if (_link is { } link) Push(link, "synchronize", json);
+        }
+        return Task.CompletedTask;
     }
 
-    public Task SendAck(int ackId, int pubSeq, CancellationToken ct = default)
-    {
-        var packet = SocketPacket.Ack(ackId, [pubSeq]);
-        return SendText("4" + packet.Serialize(), ct);
-    }
-
-    public Task SendAckResult(int ackId, int pubSeq, object result, CancellationToken ct = default)
-    {
-        var packet = SocketPacket.Ack(ackId, [pubSeq, result]);
-        return SendText("4" + packet.Serialize(), ct);
-    }
-
-    public async Task SendAlive(bool peerOnline, bool peerGone = false, CancellationToken ct = default)
+    // peer is one of the client's own words: ONLINE, WAITING, OFFLINE or TIMEOUT
+    public void SendAlive(string peer)
     {
         var envelope = new JsonObject
         {
             ["uri"] = "Gungnir",
             // The client reads scs first, and OFFLINE there means it is cut off itself, so it never looks at ocs
             ["scs"] = "ONLINE",
-            ["ocs"] = peerGone ? "OFFLINE" : peerOnline ? "ONLINE" : "WAITING",
+            ["ocs"] = peer,
         };
-        var chunk = BattleCodec.EncodeMsg(envelope.ToJsonString());
-        var packet = new SocketPacket
+        lock (_gate)
         {
-            Type = SocketType.BinaryEvent,
-            Attachments = 1,
-            Payload = "[\"alive\",{\"_placeholder\":true,\"num\":0}]",
-        };
-        await SendText("4" + packet.Serialize(), ct);
-        await SendBinary(chunk, ct);
+            // The client goes back to the message after this one if it has waited three seconds for an ack, and only then
+            if (_pubSeq is int last) (envelope["reqResend"], envelope["clientPubSeq"]) = (1, last);
+            if (_link is { } link) Push(link, "alive", envelope.ToJsonString());
+        }
     }
+
+    static void Push(Link link, string name, string json) =>
+        link.Send($"451-[\"{name}\",{{\"_placeholder\":true,\"num\":0}}]", BattleCodec.EncodeMsg(json));
 }

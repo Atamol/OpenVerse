@@ -12,7 +12,7 @@ public sealed class CardState
 {
     public readonly List<CostMod> Cost = new();
 
-    // SpellChargeCount, "spellboost" on the wire. Not a discount as such, since some cards turn it into damage or stats
+    // SpellChargeCount, "spellboost" on the wire. It is not a discount as such, since some cards turn it into damage or stats
     public int Charges;
 
     public readonly List<string> Unpriced = new();

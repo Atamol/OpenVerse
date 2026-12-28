@@ -100,7 +100,7 @@ sealed class ReplayRun
         {
             var grp = _rec.Groups[g];
             _group = g;
-            _spellPlayed = _playedIdx = 0;
+            _spellPlayed = _playedIdx = -1;
             _evolvedThisGroup.Clear();
             foreach (var r in grp)
                 if (Type(r) == MulliganEnd) OpeningHand(r);
@@ -131,7 +131,7 @@ sealed class ReplayRun
 
     Dictionary<int, int> Ledger(Side side)
     {
-        var all = (Dictionary<string, Dictionary<int, int>>)LedgerField.GetValue(_hub)!;
+        var all = (IDictionary<string, Dictionary<int, int>>)LedgerField.GetValue(_hub)!;
         return all.TryGetValue(Of(side).Id, out var m) ? m : all[Of(side).Id] = new Dictionary<int, int>();
     }
 
@@ -258,11 +258,13 @@ sealed class ReplayRun
                     foreach (var (owner, ix) in Names(r["38"])) Untrack(owner, ix, why);
                     break;
                 }
-                var text = Int(r["61"]) == 1 ? null
-                    : Ints(r["13"]).Select(a => (int?)a).FirstOrDefault() is int add ? "a" + add
-                    : Ints(r["14"]).Select(v => (int?)v).FirstOrDefault() is int set ? "s" + set : null;
+                // one value for all of them or one for each
+                var (adds, sets, nth) = (Ints(r["13"]).ToList(), Ints(r["14"]).ToList(), 0);
                 foreach (var (owner, ix) in Names(r["38"]))
                 {
+                    int? Value(List<int> all) => all.Count == 0 ? null : all[Math.Min(nth, all.Count - 1)];
+                    var text = Int(r["61"]) == 1 ? null : Value(adds) is int add ? "a" + add : Value(sets) is int set ? "s" + set : null;
+                    nth++;
                     if (text is null) { Untrack(owner, ix, "cost-halved"); continue; }
                     ol.Add(CostAlter(sender, owner, ix, "add", text));
                     (_applied.TryGetValue((owner, ix), out var st) ? st : _applied[(owner, ix)] = new Stack<string>()).Push(text);
@@ -303,7 +305,7 @@ sealed class ReplayRun
         foreach (var (o, ix) in listed)
             if (Ledger(o).TryGetValue(ix, out var charged)) _charged.Add(charged);
         var shared = src.Owner == sender && src.Idx == _spellPlayed;
-        if (shared) _spellPlayed = 0;
+        if (shared) _spellPlayed = -1;
         var timing = src.Owner == sender && src.Idx == _playedIdx ? "when_play" : _evolvedThisGroup.Contains(src) ? "when_evolve" : null;
         var rule = shared ? (Units: false, Add: 1)
             : Ledger(src.Owner).TryGetValue(src.Idx, out var sid) ? ChargeRule(sid, timing, adds.Count > 0 ? adds[0] : null) : null;
@@ -325,7 +327,7 @@ sealed class ReplayRun
 
     bool IsUnit(Side owner, int ix) => Ledger(owner).TryGetValue(ix, out var id) && _costs.TryGetValue(id, out var cc) && cc.CharType == 1;
 
-    // Null when no single skill hits the whole hand by a fixed amount, and the record's own list has to do
+    // null when no single skill hits the whole hand by a fixed amount, and the record's own list has to do
     static (bool Units, int Add)? ChargeRule(int cardId, string? timing, int? listedAdd)
     {
         var skills = ChargeSkills.Value;

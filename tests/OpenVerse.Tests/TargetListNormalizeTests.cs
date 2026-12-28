@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using OpenVerse.Battle;
+using OpenVerse.Common;
 
 namespace OpenVerse.Tests;
 
@@ -47,7 +48,7 @@ public class TargetListNormalizeTests
     public void VidIsNeverInjected()
     {
         var e = Norm(SelfTarget)["oppoTargetList"]!.AsArray()[0]!.AsObject();
-        Assert.False(e.ContainsKey("vid"));  // The receiver's handler is null in live play, so a vid would throw
+        Assert.False(e.ContainsKey("vid"));
     }
 
     [Fact]
@@ -56,5 +57,34 @@ public class TargetListNormalizeTests
         var body = Norm("""{"playIdx":3,"type":30}""");
         Assert.Null(body["oppoTargetList"]);
         Assert.Equal(3, body["playIdx"]!.GetValue<int>());
+    }
+
+    const int FusionCard = 820744030;
+
+    static JsonObject Vouched(string json) =>
+        BattleHub.VouchForFusion(JsonNode.Parse(json)!.AsObject(), id => id == FusionCard ? 1 : -1);
+
+    // Without the entry the receiver never draws for this card, and both clients are out of step from there on
+    [Fact]
+    public void APlainPlayOfAFusionCardNamesTheFusionSkill()
+    {
+        var wire = Vouched("""{"playIdx":5,"type":30,"knownList":[{"idx":5,"cardId":820744030}]}""");
+        Assert.Equal("""[{"skillIndex":[1]}]""", wire["oppoTargetList"]!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""{"playIdx":5,"type":30,"knownList":[{"idx":5,"cardId":100011010}]}""")]
+    [InlineData("""{"playIdx":5,"type":40,"knownList":[{"idx":5,"cardId":820744030}]}""")]
+    [InlineData("""{"playIdx":5,"type":30,"knownList":[{"idx":7,"cardId":820744030}]}""")]
+    public void OtherPlaysStayAsTheyAre(string json) => Assert.Null(Vouched(json)["oppoTargetList"]);
+
+    [Fact]
+    public void OnlyCardsThatCheckTheRestOfTheHandHaveOne()
+    {
+        if (Fixtures.DataDir() is not { } dir) return;
+        var costs = CardCostMap.Load(dir);
+        Assert.Equal(1, costs[FusionCard].FusionSkill);
+        // an ordinary fusion card
+        Assert.Equal(-1, costs[121114010].FusionSkill);
     }
 }

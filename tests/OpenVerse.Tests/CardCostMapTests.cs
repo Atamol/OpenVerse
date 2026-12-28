@@ -13,7 +13,7 @@ public class CardCostMapTests
     }
 
     [Fact]
-    public void SpellboostCardFromTheDesyncedMatchParses()
+    public void SpellboostCardHasItsStep()
     {
         if (DataDir() is not { } dir) return;
         var map = CardCostMap.Load(dir);
@@ -71,11 +71,11 @@ public class CardCostMapTests
         // パラダイムシフト and 131841020 write it as target=hand_self
         Assert.True(map[900814010].HandSelfCostChange);
         Assert.True(map[131841020].HandSelfCostChange);
-        // Their only change is at the draw of an opened card, which IsSend lets through
+        // Their cost changes only at the draw of an opened card or on return to hand, and IsSend lets both through
         Assert.False(map[123841020].HandSelfCostChange);
         Assert.False(map[132841010].HandSelfCostChange);
         Assert.False(map[131641020].HandSelfCostChange);
-        // about 216 in the master
+        // about 210 in the master
         Assert.InRange(map.Values.Count(c => c.HandSelfCostChange), 150, 300);
     }
 }

@@ -23,7 +23,9 @@ public sealed class ShadowMirror : IDisposable
     // A dropped job is a hole in the board that every later answer is read off, so this has no cap
     readonly BlockingCollection<Action> _work = new();
     Thread? _worker;
-    int _inFlight;
+    int _posted, _finished;
+    int _stuckAt;
+    bool _late;
     int _handle = -1;
     int _replayFailures;
     int _match;
@@ -97,17 +99,26 @@ public sealed class ShadowMirror : IDisposable
     {
         foreach (var job in _work.GetConsumingEnumerable())
         {
-            try { job(); } catch { /* a throw here would take the server down */ }
-            finally { Interlocked.Decrement(ref _inFlight); }
+            try { job(); } catch { /* A throw here would take the server down */ }
+            finally { Interlocked.Increment(ref _finished); }
         }
+    }
+
+    // One slow answer can happen. After two, nobody waits again until the board is past what it hangs on
+    public bool Stuck => Volatile.Read(ref _finished) < Volatile.Read(ref _stuckAt);
+
+    void Missed()
+    {
+        if (_late) Volatile.Write(ref _stuckAt, Volatile.Read(ref _posted));
+        _late = true;
     }
 
     bool Post(Action job)
     {
         if (!Ready) return false;
-        Interlocked.Increment(ref _inFlight);
+        Interlocked.Increment(ref _posted);
         if (_work.IsAddingCompleted is false && _work.TryAdd(job)) return true;
-        Interlocked.Decrement(ref _inFlight);
+        Interlocked.Decrement(ref _posted);
         // unreachable while the queue is unbounded and open
         Dropped++;
         Console.WriteLine($"[{Name}] DROPPED a job ({Dropped} so far) - the board is now incomplete");
@@ -117,12 +128,17 @@ public sealed class ShadowMirror : IDisposable
     public bool WaitIdle(int timeoutMs = 120_000)
     {
         var until = Environment.TickCount64 + timeoutMs;
-        while (Volatile.Read(ref _inFlight) > 0)
+        while (Volatile.Read(ref _finished) < Volatile.Read(ref _posted))
         {
             if (Environment.TickCount64 > until) return false;
             Thread.Sleep(10);
         }
         return true;
+    }
+
+    public void CatchUp(int timeoutMs)
+    {
+        if (!Stuck && !WaitIdle(timeoutMs)) Missed();
     }
 
     // playerHand and enemyHand are post-mulligan indices in position order. playerSwap is the idxList the client sent
@@ -139,7 +155,7 @@ public sealed class ShadowMirror : IDisposable
             : _create?.GetParameters().Length >= 10
             ? [seed, playerFirst, playerDeck, enemyDeck, playerHand, enemyHand, playerClan, enemyClan, playerSubClass, enemySubClass]
             : [seed, playerFirst, playerDeck, enemyDeck, playerHand, enemyHand];
-        // Cleared here and not in the job, so the relay never reads the last match's counts while this one is queued
+        // cleared here and not in the job, so the relay never reads the last match's counts while this one is queued
         Interlocked.Increment(ref _match);
         Interlocked.Exchange(ref _replayFailures, 0);
         Dropped = 0;
@@ -209,7 +225,7 @@ public sealed class ShadowMirror : IDisposable
     bool Ask<T>(MethodInfo? m, object?[] args, Func<object?, T> read, out T value, T missing, int timeoutMs, string what)
     {
         value = missing;
-        if (!Ready || _handle <= 0 || m is null) return false;
+        if (!Ready || _handle <= 0 || m is null || Stuck) return false;
         var answer = missing;
         using var done = new ManualResetEventSlim(false);
         if (!Post(() =>
@@ -220,9 +236,11 @@ public sealed class ShadowMirror : IDisposable
         if (!done.Wait(timeoutMs))
         {
             Timeouts++;
+            Missed();
             Console.WriteLine($"[{Name}] TIMED OUT after {timeoutMs}ms ({Timeouts} so far) - {what}");
             return false;
         }
+        _late = false;
         value = answer;
         return true;
     }
@@ -239,6 +257,10 @@ public sealed class ShadowMirror : IDisposable
     public bool TryConsistency(out string code, int timeoutMs = AnswerBudgetMs) =>
         Ask(_consistency, [_handle], o => o as string ?? "", out code, "", timeoutMs, "consistency unanswered")
         && code.Length > 0;
+
+    // RESULT_CODE as this board's own player sees it
+    public bool TryResult(out int code, int timeoutMs = AnswerBudgetMs) =>
+        Ask(_verdict, [_handle], o => (int)o!, out code, 0, timeoutMs, "result unanswered") && code != 0;
 
     // "self.life=20" lines
     public bool TryBoard(out string text, int timeoutMs = AnswerBudgetMs) =>
@@ -315,7 +337,7 @@ public sealed class ShadowMirror : IDisposable
         return true;
     }
 
-    // True with null entries where the host kept no board from before the turn, which is no reason to turn the twin off
+    // true with null entries where the host kept no board from before the turn, which is no reason to turn the twin off
     public bool TryProjectBeforeTurn(bool isSelfPlayer, IEnumerable<int> idxs, out Dictionary<int, JsonObject>? entries,
                                      int timeoutMs = AnswerBudgetMs)
     {
@@ -355,7 +377,7 @@ public sealed class ShadowMirror : IDisposable
         return ok && verdict.Length > 0;
     }
 
-    // The shared StableRandom cursor, or -1. A receiver's spin is the actor's delta minus its own
+    // the shared StableRandom cursor, or -1. A receiver's spin is the actor's delta minus its own
     public bool TryRandomCursor(out int cursor, int timeoutMs = AnswerBudgetMs) =>
         Ask(_cursor, [_handle], o => (int)o!, out cursor, -1, timeoutMs, "cursor unread") && cursor >= 0;
 

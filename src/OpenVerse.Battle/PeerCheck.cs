@@ -11,7 +11,7 @@ public static class PeerCheck
 {
     public const string Unexplained = "unexplained";
 
-    // The relay's last word to the peer on a card. Was is the owner's own price then, set only where Cost is a lasting price
+    // the relay's last word to the peer on a card. Was is the owner's own price then, set only where Cost is a lasting price
     public readonly record struct Naming(int CardId, int? Cost, int? Was, int Message);
 
     public sealed record Facts(ImmutableDictionary<int, Naming> Named, ImmutableHashSet<int> Fused,
@@ -65,21 +65,21 @@ public static class PeerCheck
 
         // ReplaceBuffInfoList keeps what the dead card was buffed with, which its owner drops
         if (zone is "cemetery" or "banish" && field == "buffs" && Minus(o, v).Count == 0 && Minus(v, o).Count > 0)
-            return "K4 grave buffs";
+            return "grave buffs";
         // IsPrivateCard hangs an effect aimed at its owner's hand on every card of the opponent's hand
         if (zone == "hand" && kind is "attach" or "skills" or "buffs" && Minus(o, v).Count == 0
             && Minus(v, o) is { Count: > 0 } extra && extra.All(x => TargetsHand(Creator(x))))
-            return "K4 private attach";
+            return "private attach";
         if (idx >= 0 && facts.Fused.Contains(idx) && (kind == "buffs" || field == "buffCount"))
-            return "K4 fusion";
+            return "fusion";
         // With a buff missing as well, the count is off because of the relay
         if (zone == "field" && field == "buffLifeCount" && int.TryParse(d.Own, out var ol) && int.TryParse(d.Seen, out var sl) && ol > sl
             && SameBuffs($"{zone}.{idx}.", own, seen))
-            return "K4 buffLifeCount";
+            return "buffLifeCount";
         // GiveSkill files the reminder of an individual-id token_draw or summon_token on its owner's side only
         static bool Reminder(string x) => x.Contains(":Skill_token_draw:") || x.Contains(":Skill_summon_token:");
         if (field == "buffs.all" && Minus(v, o).Count == 0 && Minus(o, v) is { Count: > 0 } mine && mine.All(Reminder))
-            return "K4 individual-id reminder";
+            return "individual-id reminder";
         // ReplaceBuffInfoList cannot rebuild a cost change. The rest is the private attach above
         static bool CostChange(string x) => x.Contains(":Skill_cost_change:");
         if (field == "buffs.all" && Minus(o, v).All(CostChange)
@@ -96,7 +96,7 @@ public static class PeerCheck
             return named is { } was && (was.CardId.ToString() == seenId
                                         || facts.Turned.ContainsKey(idx) && (bases?.GetValueOrDefault(was.CardId, was.CardId) ?? was.CardId).ToString() == seenId)
                    && (later || now && facts.Turned.TryGetValue(idx, out var t) && t.Message == message && t.CardId.ToString() == ownId)
-                ? "N5 changed in hand" : Unexplained;
+                ? "changed in hand" : Unexplained;
         if (field == "cost" && zone is "hand" or "cemetery" or "banish")
         {
             if (named?.Cost is not int stated) return "cost not stated";
@@ -108,7 +108,7 @@ public static class PeerCheck
             if (zone == "hand" && held && later) return "cost pin";
         }
         // IsDeckAllSelect powers up every opponent deck card the receiver knows, whatever the owner picked
-        if (idx >= 0 && Powered.Contains(field) && PoweredInDeck(zone, idx, own, seen, cards)) return "N3 deck powerup";
+        if (idx >= 0 && Powered.Contains(field) && PoweredInDeck(zone, idx, own, seen, cards)) return "deck powerup";
         return Unexplained;
     }
 
@@ -246,7 +246,7 @@ public sealed class PeerTally
 
     public Dictionary<string, string> Differences() { lock (_found) return new(_seen); }
 
-    // Called before the message goes out, for Learn to take. was is the owner's price then
+    // called before the message goes out, for Learn to take. was is the owner's price then
     public void NoteLasting(string seat, int idx, int cost, int was)
     {
         lock (_gate) (_lasting.TryGetValue(seat, out var l) ? l : _lasting[seat] = new())[idx] = (cost, was);
