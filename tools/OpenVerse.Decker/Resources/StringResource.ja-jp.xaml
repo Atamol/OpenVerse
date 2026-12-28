@@ -25,7 +25,7 @@
      <sys:String x:Key="CodeSearching">デッキコードを探しています</sys:String>
      <sys:String x:Key="CodeInvalid">デッキコードにもデッキのURLにもなっていません．</sys:String>
      <sys:String x:Key="CodeUnknown">このデッキコードは見つかりませんでした．コードは，作成したホストに30日間だけ残ります．</sys:String>
-     <sys:String x:Key="CodeHostSilent">このデッキコードはこのPCには無く，前回参加したホストにもつながりませんでした．</sys:String>
+     <sys:String x:Key="CodeHostSilent">このデッキコードはこのPCには無く，前回参加したホストにも繋がりませんでした．</sys:String>
      <sys:String x:Key="CodeUnknownCards">このゲームに無いカードが入っているため，作成できません．</sys:String>
      <sys:String x:Key="DeckListLanguage">言語</sys:String>
      <sys:String x:Key="DeckListCardLanguage">カードの言語</sys:String>
@@ -58,7 +58,7 @@
      <sys:String x:Key="Copied">コピーしました</sys:String>
      <sys:String x:Key="DeckCodeAsking">ホスト (*) に登録しています</sys:String>
      <sys:String x:Key="DeckCodeOnHost">ホスト (*) で遊ぶときに，ゲームとデッキビルダーで使えます (30日間)．</sys:String>
-     <sys:String x:Key="DeckCodeHostSilent">ホスト (*) につながらないため，このPCがホストのときだけ使えます (30日間)．</sys:String>
+     <sys:String x:Key="DeckCodeHostSilent">ホスト (*) に繋がらないため，このPCがホストのときだけ使えます (30日間)．</sys:String>
      <sys:String x:Key="DeckCodeHere">このPCがホストのときに，ゲームとデッキビルダーで使えます (30日間)．</sys:String>
      <sys:String x:Key="DeckUrlNote">どのホストで遊ぶときでも，デッキビルダーで期限なく使えます．</sys:String>
 

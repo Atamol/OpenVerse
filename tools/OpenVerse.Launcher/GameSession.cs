@@ -61,7 +61,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !stop.IsCancellationRequested)
         {
             Log($"host {host}: {e.Message}");
-            throw new PlayerError(L($"{host}につながりません．アドレスと，ホストがOpenVerseを起動しているかを確かめてください．",
+            throw new PlayerError(L($"{host}に繋がりません．アドレスと，ホストがOpenVerseを起動しているかを確かめてください．",
                                     $"Can't reach {host}. Check the address and that the host has OpenVerse running."));
         }
         settings.Joined = host;
