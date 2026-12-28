@@ -3,12 +3,6 @@ using OpenVerse.Common;
 
 namespace OpenVerse.Api;
 
-// Format 1 is rotation, 2 unlimited
-public sealed record IntroDeck(string Name, int Clan, int Format, int[] CardIds, int ThumbnailCardId,
-    string PlayerName, string Introduction);
-public sealed record IntroSeries(int SeriesId, string SeriesName, List<IntroDeck> Decks,
-    int DisplayFormat = 2, int IsTsRotation = 0);
-
 public sealed class DeckHandler
 {
     static readonly Dictionary<int, string> GroupKey = new()
@@ -21,25 +15,26 @@ public sealed class DeckHandler
         [39] = "user_deck_avatar",
     };
 
-    // The server doesn't read the client's text language, so the name carries both
-    const string StarterName = "スターター / Starter";
-    const string LegacyStarterName = "スターター";
+    // clear of every number the deck store hands out
+    const int FirstStarter = 900000;
 
     readonly DeckStore _store;
+    readonly AutoDeck? _auto;
     readonly object[] _defaultDeckList;
     readonly List<DefaultDeckBuilder.DefaultDeck> _starters;
     readonly List<IntroSeries> _introSeries;
 
     public DeckHandler(DeckStore store, IEnumerable<DefaultDeckBuilder.DefaultDeck>? defaultDecks = null,
-        IEnumerable<IntroSeries>? introSeries = null)
+        IEnumerable<IntroSeries>? introSeries = null, AutoDeck? auto = null)
     {
         _store = store;
+        _auto = auto;
         _introSeries = (introSeries ?? []).ToList();
         _starters = (defaultDecks ?? []).ToList();
         _defaultDeckList = _starters.Select((d, i) => (object)new
         {
-            deck_no = 900000 + i,
-            deck_name = StarterName,
+            deck_no = FirstStarter + i,
+            deck_name = Deck.StarterName,
             class_id = d.ClassId,
             sub_class_id = 10,
             card_id_array = d.CardIdArray,
@@ -56,10 +51,15 @@ public sealed class DeckHandler
         }).ToArray();
     }
 
+    public Deck? Find(string userKey, int deckNo) =>
+        _store.Get(userKey, deckNo) ?? (_starters.ElementAtOrDefault(deckNo - FirstStarter) is { } starter
+            ? new Deck { UserKey = userKey, DeckNo = deckNo, Format = 2, ClassId = starter.ClassId, DeckName = Deck.StarterName, CardIdArray = starter.CardIdArray }
+            : null);
+
     // The deck editor NREs on an empty custom-deck group, since DeckListUpdate skips count==0
     public string BuildLoadIndexDeckGroups(string userKey)
     {
-        MigrateStarters(userKey);
+        RenameStarters(userKey);
         SeedStarters(userKey, 1);
         SeedStarters(userKey, 2);
         object Group(int fmt) => new { user_deck_list = DeckListWithEmptySlot(userKey, fmt) };
@@ -74,17 +74,12 @@ public sealed class DeckHandler
     object[] DeckListWithEmptySlot(string userKey, int format) =>
         [.. _store.List(userKey, format).Select(ToJson), ToJson(new Deck { Format = format })];
 
-    void MigrateStarters(string userKey)
+    void RenameStarters(string userKey)
     {
-        if (_starters.Count == 0) return;
-        var official = _starters.GroupBy(d => d.ClassId).ToDictionary(g => g.Key, g => g.First().CardIdArray);
         foreach (var deck in _store.List(userKey))
         {
-            if (deck.DeckName is not (StarterName or LegacyStarterName)) continue;
-            if (!official.TryGetValue(deck.ClassId, out var off)) continue;
-            if (deck.DeckName == StarterName && deck.CardIdArray.SequenceEqual(off)) continue;
-            deck.DeckName = StarterName;
-            deck.CardIdArray = off;
+            if (deck.DeckName != Deck.OldStarterName || !_starters.Any(s => s.CardIdArray.SequenceEqual(deck.CardIdArray))) continue;
+            deck.DeckName = Deck.StarterName;
             _store.Save(deck);
         }
     }
@@ -96,10 +91,9 @@ public sealed class DeckHandler
             _store.Save(new Deck
             {
                 UserKey = userKey,
-                DeckNo = _store.NextDeckNo(userKey, format),
                 Format = format,
                 ClassId = d.ClassId,
-                DeckName = StarterName,
+                DeckName = Deck.StarterName,
                 CardIdArray = d.CardIdArray,
             });
     }
@@ -151,6 +145,8 @@ public sealed class DeckHandler
         o["player_name"] = playerName;
         o["introduction"] = introduction;
         o["thumbnail_card_id"] = thumbnail;
+        // current_format is where a copy of the deck goes, and one that has rotated out can only be played in Unlimited
+        if (format == 1 && _auto?.Fits(cardIds, 1) == false) o["current_format"] = 2;
         return o;
     }
 
@@ -175,7 +171,7 @@ public sealed class DeckHandler
             "update_random_leader_skin" => UpdateRandomLeaderSkin(userKey, root),
             "update_order" => UpdateOrder(userKey, root),
             "delete_deck_list" => DeleteList(userKey, root),
-            "create" => AutoCreate(userKey, root),
+            "create" => AutoCreate(root),
             _ => "{}",
         };
     }
@@ -200,7 +196,7 @@ public sealed class DeckHandler
     }
 
     string EmptyNo(string userKey, int deckFormat) =>
-        Serialize(new Dictionary<string, object> { ["empty_deck_num"] = _store.NextDeckNo(userKey, deckFormat) });
+        Serialize(new Dictionary<string, object> { ["empty_deck_num"] = _store.Reserve(userKey, deckFormat) });
 
     string Update(string userKey, JsonElement root)
     {
@@ -216,7 +212,7 @@ public sealed class DeckHandler
             _store.Save(new Deck
             {
                 UserKey = userKey,
-                DeckNo = deckNo == 0 ? _store.NextDeckNo(userKey, format) : deckNo,
+                DeckNo = deckNo,
                 Format = format,
                 ClassId = GetInt(root, "class_id"),
                 SubClassId = TryGetInt(root, "sub_class_id") ?? 10,
@@ -290,11 +286,10 @@ public sealed class DeckHandler
         return Info(userKey, GetInt(root, "deck_format"));
     }
 
-    static string AutoCreate(string _, JsonElement root)
+    string AutoCreate(JsonElement root)
     {
-        int cls = GetInt(root, "class_id");
-        var cards = Enumerable.Repeat(cls * 100_000_000 + 1, 40).ToArray();
-        return JsonSerializer.Serialize(cards);
+        var chosen = GetIntArray(root, "chosen_card_ids");
+        return Serialize(_auto?.Finish(GetInt(root, "deck_format"), GetInt(root, "class_id"), chosen) ?? chosen);
     }
 
     Deck MustGet(string userKey, int deckNo) =>
@@ -319,7 +314,7 @@ public sealed class DeckHandler
             ["restricted_card_exists"] = false,
             ["current_format"] = d.Format,
             ["is_recommend"] = 0,
-            ["create_deck_time"] = d.CreatedAt.ToString("yyyy-MM-dd HH:mm:ss"),
+            ["create_deck_time"] = d.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
         };
         // The client calls ToString() on the value unchecked, so a JSON null here is an NRE there
         if (d.RotationId is not null) o["rotation_id"] = d.RotationId;

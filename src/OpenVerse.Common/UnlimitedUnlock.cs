@@ -9,30 +9,23 @@ public static class UnlimitedUnlock
 
     static readonly int ResurgentCol = Array.IndexOf(CardMasterCodec.Columns, "IsResurgentCard");
     static readonly int BaseCardIdCol = Array.IndexOf(CardMasterCodec.Columns, "base_card_id");
-    static readonly int ClanCol = Array.IndexOf(CardMasterCodec.Columns, "clan");
 
     // IsAvailableFormat and GetSameKindNumMaxInFormat both read this column, so clearing it is the whole unlock
-    public static string ClearResurgent(string csv) => ZeroColumn(csv, ResurgentCol);
-
-    static string ZeroColumn(string csv, int column)
+    public static string ClearResurgent(string csv)
     {
-        if (column < 0) return csv;
+        if (ResurgentCol < 0) return csv;
         var sb = new StringBuilder(csv.Length);
         var first = true;
         foreach (var line in csv.Split('\n'))
         {
             if (!first) sb.Append('\n');
             first = false;
-            var (start, end) = FieldRange(line, column);
+            var (start, end) = FieldRange(line, ResurgentCol);
             if (start < 0 || (end - start == 1 && line[start] == '0')) sb.Append(line);
             else sb.Append(line, 0, start).Append('0').Append(line, end, line.Length - end);
         }
         return sb.ToString();
     }
-
-    // The editor offers neutral plus the deck's own class, so clan 0 everywhere offers every card. Only for the
-    // editor's master, since card_master_id points the battle at the untouched one
-    public static string ClearClan(string csv) => ZeroColumn(csv, ClanCol);
 
     // The list is meant for nerfs, but the client never checks that the count is below the usual 3
     public static string RestrictedListJson(string csv, int copies = MaxCopies)

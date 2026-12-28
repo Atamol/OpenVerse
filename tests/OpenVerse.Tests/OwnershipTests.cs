@@ -32,6 +32,19 @@ public class OwnershipTests
         Assert.DoesNotContain(900111010L, ids);
     }
 
+    // card_id, foil_card_id, card_set_id, CardNameId, is_foil
+    [Theory]
+    [InlineData("100411010,1004110100,10000,0,0", true)]
+    [InlineData("1004110100,0,10000,0,1", false)]
+    [InlineData("810824010,8108240100,90000,0,0", true)]
+    [InlineData("8108240100,0,90000,0,1", false)]
+    [InlineData("990011010,0,99999,0,0", false)]
+    public void TheMasterGrantsSpecialCardsToo(string start, bool granted)
+    {
+        var ids = CardIds(UserCardListBuilder.BuildFromCsv(start + ",1,8,-,1,1,1"));
+        Assert.Equal(granted ? [long.Parse(start.Split(',')[0])] : [], ids);
+    }
+
     [Fact]
     public void AltRowGroupsUnderBuildableBaseKeepsOwnArt()
     {

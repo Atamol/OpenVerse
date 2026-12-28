@@ -2,6 +2,7 @@
   "maintenance_card_list": [],
   "unlimited_restricted_base_card_id_list": {},
   "rotation_card_set_id_list": [
+    { "card_set_id": 10000 },
     { "card_set_id": 10007 },
     { "card_set_id": 10008 },
     { "card_set_id": 10009 },
@@ -88,7 +89,7 @@
   "loading_exclusion_card_list": [],
   "battle_recovery_status": 0,
   "room_recovery_status": 0,
-  "reprinted_base_card_ids": [],
+  "reprinted_base_card_ids": [101114010, 101114050, 101314020, 101514010, 101614020, 102312040, 105312010, 106114010],
   "challenge_config": { "use_challenge_two_pick_premium_card": 0, "challenge_two_pick_sleeve_id": 0 },
   "feature_maintenance_list": [],
   "pre_release_info": {

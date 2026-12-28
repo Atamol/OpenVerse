@@ -8,14 +8,12 @@ public class UnlimitedUnlockTests
 {
     const int ResurgentCol = 76;
     const int BaseCardIdCol = 63;
-    const int ClanCol = 7;
 
     // The real master has a quoted voice field with commas there too
-    static string Row(int cardId, int baseCardId, string resurgent, string clan = "0")
+    static string Row(int cardId, int baseCardId, string resurgent)
     {
         var f = Enumerable.Repeat("0", CardMasterCodec.Columns.Length).ToArray();
         f[0] = cardId.ToString();
-        f[ClanCol] = clan;
         f[55] = "\"VO_A,VO_B,VO_C\"";
         f[BaseCardIdCol] = baseCardId.ToString();
         f[ResurgentCol] = resurgent;
@@ -64,36 +62,6 @@ public class UnlimitedUnlockTests
         var lines = after.Split('\n');
         Assert.Equal(3, lines.Length);
         Assert.All(lines, l => Assert.Equal("0", Field(l, ResurgentCol)));
-    }
-
-    // ClanType.ALL is 0, the value neutral cards carry, and the editor's mask always has that bit set
-    [Fact]
-    public void ClearClanFlattensEveryCardToNeutral()
-    {
-        var csv = string.Join('\n', Row(10, 10, "0", clan: "4"), Row(20, 20, "0", clan: "7"));
-        var after = UnlimitedUnlock.ClearClan(csv);
-        Assert.All(after.Split('\n'), l => Assert.Equal("0", Field(l, ClanCol)));
-    }
-
-    [Fact]
-    public void ClearClanLeavesTheResurgentFlagAlone()
-    {
-        var after = UnlimitedUnlock.ClearClan(Row(10, 10, "1", clan: "4"));
-        Assert.Equal("1", Field(after, ResurgentCol));
-        Assert.Equal("\"VO_A,VO_B,VO_C\"", Field(after, 55));
-    }
-
-    [Fact]
-    public void TheRealMasterKeepsEveryRowWhenTheClanIsFlattened()
-    {
-        if (RealMaster() is not { } csv) return;
-        var before = csv.Split('\n');
-        var after = UnlimitedUnlock.ClearClan(csv).Split('\n');
-        Assert.Equal(before.Length, after.Length);
-        Assert.True(before.Count(l => Field(l, ClanCol) is not ("" or "0")) > 1000, "no clans to flatten");
-        Assert.All(after, l => Assert.True(Field(l, ClanCol) is "" or "0"));
-        for (var i = 0; i < before.Length; i++)
-            Assert.Equal(Field(before[i], 0), Field(after[i], 0));
     }
 
     [Fact]

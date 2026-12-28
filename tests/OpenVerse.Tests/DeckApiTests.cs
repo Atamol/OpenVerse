@@ -38,17 +38,18 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
         _udid = $"{Guid.NewGuid():N}";
     }
 
-    async Task<JsonElement> Call(string path, object req)
+    async Task<JsonElement> Call(string path, object req, string? udid = null)
     {
+        udid ??= _udid;
         var reqJson = JsonSerializer.Serialize(req);
-        var body = WireCrypto.EncryptApi(MessagePackSerializer.ConvertFromJson(reqJson), _udid, RandomNumberGenerator.GetBytes(32));
+        var body = WireCrypto.EncryptApi(MessagePackSerializer.ConvertFromJson(reqJson), udid, RandomNumberGenerator.GetBytes(32));
         var msg = new HttpRequestMessage(HttpMethod.Post, path);
-        msg.Headers.Add("udid", _udid);
+        msg.Headers.Add("udid", udid);
         msg.Content = new ByteArrayContent(body);
         var res = await _c.SendAsync(msg);
         res.EnsureSuccessStatusCode();
         var text = await res.Content.ReadAsStringAsync();
-        var backJson = MessagePackSerializer.ConvertToJson(WireCrypto.DecryptApi(Convert.FromBase64String(text), _udid));
+        var backJson = MessagePackSerializer.ConvertToJson(WireCrypto.DecryptApi(Convert.FromBase64String(text), udid));
         return JsonDocument.Parse(backJson).RootElement.GetProperty("data");
     }
 
@@ -92,6 +93,42 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
         Assert.Equal(_udid, h.GetProperty("udid").GetString());
     }
 
+    async Task<string?> NameOf(string udid) =>
+        (await Call("/shadowverse/mypage/index", new { }, udid)).GetProperty("user_info").GetProperty("name").GetString();
+
+    async Task PostName(string name, string? udid = null)
+    {
+        using var msg = new HttpRequestMessage(HttpMethod.Post, "/openverse/name") { Content = new StringContent(name) };
+        if (udid is not null) msg.Headers.Add("udid", udid);
+        (await _c.SendAsync(msg)).EnsureSuccessStatusCode();
+    }
+
+    // The test client has no address, so everyone here shares one, as they do through a tunnel
+    [Fact]
+    public async Task ANameReachesTheNewPlayerItWasPostedForAndNobodyElse()
+    {
+        string known = _udid + "1", returning = _udid + "2", fresh = _udid + "3", other = _udid + "4";
+        await PostName("Known", known);
+        await NameOf(known);
+        await PostName("Returning", returning);
+        await PostName("Fresh");
+
+        Assert.Equal("Known", await NameOf(known));
+        Assert.Equal("Returning", await NameOf(returning));
+        Assert.Equal("Fresh", await NameOf(fresh));
+        Assert.Equal("Fresh", await NameOf(fresh));
+        Assert.NotEqual("Fresh", await NameOf(other));
+    }
+
+    [Fact]
+    public void APlayerGetsTheSameNumberFromEveryServerAndNobodyElseDoes()
+    {
+        var ids = Enumerable.Range(0, 100).Select(i => new UserStore().GetOrCreate($"player-{i:D6}").ViewerId).ToList();
+        Assert.Equal(ids[0], new UserStore().GetOrCreate("player-000000").ViewerId);
+        Assert.Equal(100, ids.Distinct().Count());
+        Assert.All(ids, id => Assert.InRange(id, 100_000_000, 999_999_999));
+    }
+
     [Fact]
     public void IntroduceDeckInfoServesRealDecks()
     {
@@ -99,9 +136,9 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
         try
         {
             var store = new DeckStore(dbp);
-            List<OpenVerse.Api.IntroDeck> d =
-                [new("Fairy Forestcraft", 3, 1, [.. Enumerable.Repeat(100311010, 40)], 100311010, "せせらぎ", "Cup Champion")];
-            OpenVerse.Api.IntroSeries[] series = [new(1, "Tempest–Dawnbreak", d), new(2, "Wonderland–Brigade", d)];
+            List<IntroDeck> d =
+                [new("Fairy Forestcraft", 3, 1, [.. Enumerable.Repeat(100311010, 40)], 100311010, "テスト", "Cup Champion")];
+            IntroSeries[] series = [new(1, "Tempest–Dawnbreak", d), new(2, "Wonderland–Brigade", d)];
             var handler = new OpenVerse.Api.DeckHandler(store, null, series);
             using var doc = JsonDocument.Parse(handler.IntroduceDeckInfo("""{"series_id":1}"""));
             var root = doc.RootElement;
@@ -112,7 +149,7 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
             Assert.Equal("Fairy Forestcraft", decks[0].GetProperty("deck_name").GetString());
             Assert.Equal(3, decks[0].GetProperty("class_id").GetInt32());
             Assert.Equal(40, decks[0].GetProperty("card_id_array").GetArrayLength());
-            Assert.Equal("せせらぎ", decks[0].GetProperty("player_name").GetString());
+            Assert.Equal("テスト", decks[0].GetProperty("player_name").GetString());
             Assert.Equal("Cup Champion", decks[0].GetProperty("introduction").GetString());
             Assert.Equal(100311010, decks[0].GetProperty("thumbnail_card_id").GetInt32());
         }
@@ -120,25 +157,23 @@ public class DeckApiTests : IClassFixture<DeckApiTests.Fixture>
     }
 
     [Fact]
-    public void LoadIndexUpgradesSeededStarterDecks()
+    public void LoadIndexRenamesOldStartersAndLeavesTheCardsAlone()
     {
         var dbp = Path.Combine(Path.GetTempPath(), $"ov-mig-{Guid.NewGuid():N}.db");
         try
         {
             var store = new DeckStore(dbp);
             int[] official = [100411010, 100411010, 100411020];
-            // an old starter, and a deck of the user's own
-            store.Save(new Deck { UserKey = "u", DeckNo = 1, Format = 1, ClassId = 4, DeckName = "スターター", CardIdArray = [1, 2, 3] });
-            store.Save(new Deck { UserKey = "u", DeckNo = 2, Format = 1, ClassId = 4, DeckName = "mine", CardIdArray = [7, 8] });
+            store.Save(new Deck { UserKey = "u", DeckNo = 1, Format = 1, ClassId = 4, DeckName = Deck.OldStarterName, CardIdArray = official });
+            store.Save(new Deck { UserKey = "u", DeckNo = 2, Format = 1, ClassId = 4, DeckName = Deck.OldStarterName, CardIdArray = [7, 8] });
+            store.Save(new Deck { UserKey = "u", DeckNo = 3, Format = 1, ClassId = 4, DeckName = Deck.StarterName, CardIdArray = [9] });
             List<OpenVerse.Common.DefaultDeckBuilder.DefaultDeck> starters = [new(4, official)];
             var handler = new OpenVerse.Api.DeckHandler(store, starters);
 
             handler.BuildLoadIndexDeckGroups("u");
 
-            Assert.Equal(official, store.Get("u", 1)!.CardIdArray);
-            Assert.Equal("スターター / Starter", store.Get("u", 1)!.DeckName);
-            Assert.Equal([7, 8], store.Get("u", 2)!.CardIdArray);
-            Assert.Equal("mine", store.Get("u", 2)!.DeckName);
+            Assert.Equal([(Deck.StarterName, "100411010,100411010,100411020"), (Deck.OldStarterName, "7,8"), (Deck.StarterName, "9")],
+                store.List("u", 1).Select(d => (d.DeckName, string.Join(',', d.CardIdArray))));
         }
         finally { SqliteConnection.ClearAllPools(); try { File.Delete(dbp); } catch { } }
     }

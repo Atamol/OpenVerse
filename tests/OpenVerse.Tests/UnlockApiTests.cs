@@ -119,28 +119,20 @@ public class UnlockApiTests : IClassFixture<UnlockApiTests.Fixture>
         return int.Parse(line[s..e]);
     }
 
-    // Deck screens read master 1 and battles read master 2, where a flattened clan would break every clan condition
-    [Fact]
-    public async Task OnlyTheEditorsMasterLosesTheClan()
+    // Deck screens read master 1, where the class buttons go by the clan, and battles read master 2
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BothMastersKeepTheirClans(bool unlocked)
     {
-        await PressGuild();
-        var both = Masters((await Call("/shadowverse/immutable_data/card_master", new { })).GetProperty("card_master").GetString()!);
-
-        const long dragonCard = 100411010;
-        Assert.Equal(0, ClanOf(both["1"], dragonCard));
-        Assert.NotEqual(0, ClanOf(both["2"], dragonCard));
-    }
-
-    [Fact]
-    public async Task WithTheSwitchOffBothMastersKeepTheirClans()
-    {
+        if (unlocked) await PressGuild();
         var both = Masters((await Call("/shadowverse/immutable_data/card_master", new { })).GetProperty("card_master").GetString()!);
         const long dragonCard = 100411010;
         Assert.NotEqual(0, ClanOf(both["1"], dragonCard));
         Assert.NotEqual(0, ClanOf(both["2"], dragonCard));
     }
 
-    // With the switch off too, since the client may still run the master it loaded while it was on
+    // This holds with the switch off too, since the client may still run the master it loaded while it was on
     [Fact]
     public async Task EveryBattleIsPointedAtTheUntouchedMaster()
     {
