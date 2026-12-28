@@ -24,11 +24,33 @@
     <ProjectReference Include="..\..\src\OpenVerse.Api\OpenVerse.Api.csproj" />
     <ProjectReference Include="..\..\src\OpenVerse.Battle\OpenVerse.Battle.csproj" />
     <ProjectReference Include="..\..\src\OpenVerse.Engine\OpenVerse.Engine.csproj" />
+    <ProjectReference Include="..\..\tools\OpenVerse.Command\OpenVerse.Command.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="..\..\src\OpenVerse.Api\stubs\**\*.json" Link="stubs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="assets\**\*" Link="assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The Windows programs can't be referenced from here, and these files need nothing from them -->
+    <Compile Include="..\..\tools\OpenVerse.Launcher\OldDecks.cs" Link="Launcher\OldDecks.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Launcher\OldSetup.cs" Link="Launcher\OldSetup.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Launcher\Text.cs" Link="Launcher\Text.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\TextLoader.cs" Link="Decker\TextLoader.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\CardTextMarkup.cs" Link="Decker\CardTextMarkup.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\CardTextComposer.cs" Link="Decker\CardTextComposer.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\LanguageTable.cs" Link="Decker\LanguageTable.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\CardLinks.cs" Link="Decker\CardLinks.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\StatsLoader.cs" Link="Decker\StatsLoader.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\Artwork.cs" Link="Decker\Artwork.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\CardFilterLoader.cs" Link="Decker\CardFilterLoader.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\FilterEngine.cs" Link="Decker\FilterEngine.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\CardVersions.cs" Link="Decker\CardVersions.cs" />
+    <Compile Include="..\..\tools\OpenVerse.Decker\Data\CardOrder.cs" Link="Decker\CardOrder.cs" />
+    <EmbeddedResource Include="..\..\tools\OpenVerse.Decker\Resources\unlimited_cards.json" LogicalName="OpenVerse.Decker.Resources.unlimited_cards.json" />
+    <EmbeddedResource Include="..\..\tools\OpenVerse.Decker\Resources\resurgent_cards.json" LogicalName="OpenVerse.Decker.Resources.resurgent_cards.json" />
+    <EmbeddedResource Include="..\..\tools\OpenVerse.Decker\Resources\card_versions.json" LogicalName="OpenVerse.Decker.Resources.card_versions.json" />
   </ItemGroup>
 
   <Import Project="..\..\src\EngineHost.targets" />

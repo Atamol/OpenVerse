@@ -1,0 +1,17 @@
+{
+  "battlekeyword": {
+    "Jpn": {
+      "Battle_keyword_Title_0001": "秘伝の力",
+      "Battle_keyword_0001": "[u][ffcd45]奥義[-][/u]の働きを強くする。",
+      "Battle_keyword_Title_0002": "秘伝の力",
+      "Battle_keyword_0002": "同じ題の別の説明。",
+      "Battle_keyword_Title_0003": "試験の仲間",
+      "Battle_keyword_0003": "[card]900000002[/card]\n[card]900000003[/card]\n[card]900000002[/card]",
+      "Battle_keyword_Title_0004": "説明の無い題"
+    },
+    "Eng": {
+      "Battle_keyword_Title_0001": "Secret Power",
+      "Battle_keyword_0001": "Makes an effect stronger."
+    }
+  }
+}

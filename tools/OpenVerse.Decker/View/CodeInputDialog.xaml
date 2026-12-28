@@ -1,0 +1,44 @@
+<UserControl x:Class="OpenVerse.Decker.View.CodeInputDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             HorizontalAlignment="Center"
+             VerticalAlignment="Center">
+    <Border Style="{StaticResource PopupBox}"
+            Padding="24,20"
+            Width="540">
+        <StackPanel>
+            <TextBlock Text="{DynamicResource DeckListFromCode}"
+                       FontSize="15"
+                       FontWeight="Bold"
+                       Margin="0,0,0,10"/>
+            <TextBox x:Name="InputBox"
+                     Tag="{DynamicResource CodeInputHint}"
+                     FontSize="15"
+                     KeyDown="InputBox_KeyDown"
+                     TextChanged="InputBox_TextChanged"/>
+            <Grid MinHeight="38"
+                  Margin="0,8,0,8">
+                <TextBlock x:Name="ProblemText"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource WarningBrush}"/>
+                <TextBlock x:Name="SearchingText"
+                           Text="{DynamicResource CodeSearching}"
+                           Foreground="{DynamicResource SubTextBrush}"
+                           Visibility="Collapsed"/>
+            </Grid>
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Right">
+                <Button x:Name="CreateButton"
+                        Style="{StaticResource MainButton}"
+                        Content="{DynamicResource CreateButton}"
+                        Padding="16,7"
+                        IsEnabled="False"
+                        Click="CreateButton_Click"/>
+                <Button Content="{DynamicResource CancelButton}"
+                        Padding="16,7"
+                        Margin="8,0,0,0"
+                        Click="CancelButton_Click"/>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

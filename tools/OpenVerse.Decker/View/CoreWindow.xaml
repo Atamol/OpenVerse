@@ -1,0 +1,39 @@
+<Window x:Class="OpenVerse.Decker.View.CoreWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:OpenVerse.Decker.View"
+        Title="{DynamicResource AppTitle}"
+        Width="1310"
+        Height="820"
+        MinWidth="960"
+        MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource WindowBrush}"
+        Foreground="{DynamicResource TextBrush}"
+        FontSize="13"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
+    <Grid>
+        <ContentControl x:Name="ScreenHost"
+                        Focusable="False">
+            <ContentControl.Style>
+                <Style TargetType="ContentControl">
+                    <Style.Triggers>
+                        <!-- A dialog without anything to press would pass the keyboard on to the screen behind it -->
+                        <DataTrigger Binding="{Binding IsVisible, ElementName=Focused}"
+                                     Value="True">
+                            <Setter Property="KeyboardNavigation.TabNavigation"
+                                    Value="None"/>
+                            <Setter Property="KeyboardNavigation.ControlTabNavigation"
+                                    Value="None"/>
+                            <Setter Property="KeyboardNavigation.DirectionalNavigation"
+                                    Value="None"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ContentControl.Style>
+        </ContentControl>
+
+        <local:FocusedScreen x:Name="Focused"/>
+    </Grid>
+</Window>

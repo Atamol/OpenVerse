@@ -1,0 +1,27 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="WindowBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="PanelBrush" Color="#F3F3F5"/>
+    <SolidColorBrush x:Key="PopupBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="PopupLineBrush" Color="#8E9099"/>
+    <SolidColorBrush x:Key="InputBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="ButtonBrush" Color="#F0F0F3"/>
+    <SolidColorBrush x:Key="LineBrush" Color="#C4C5CD"/>
+
+    <SolidColorBrush x:Key="TextBrush" Color="#17171A"/>
+    <SolidColorBrush x:Key="SubTextBrush" Color="#5C5F68"/>
+    <SolidColorBrush x:Key="LinkBrush" Color="#A66B00"/>
+    <SolidColorBrush x:Key="LinkHoverBrush" Color="#6E4700"/>
+    <SolidColorBrush x:Key="WarningBrush" Color="#C0392B"/>
+
+    <SolidColorBrush x:Key="SelectedBrush" Color="#BCDDEE"/>
+    <SolidColorBrush x:Key="SelectedLineBrush" Color="#6FAECB"/>
+    <SolidColorBrush x:Key="AccentBrush" Color="#2B6CA3"/>
+    <SolidColorBrush x:Key="AccentTextBrush" Color="#FFFFFF"/>
+
+    <SolidColorBrush x:Key="HoverVeilBrush" Color="#14000000"/>
+    <SolidColorBrush x:Key="PressVeilBrush" Color="#28000000"/>
+    <SolidColorBrush x:Key="ShadeBrush" Color="#88000000"/>
+    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#B9BAC1"/>
+    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#8E9099"/>
+</ResourceDictionary>

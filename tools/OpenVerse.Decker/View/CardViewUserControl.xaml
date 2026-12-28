@@ -1,0 +1,113 @@
+<UserControl x:Class="OpenVerse.Decker.View.CardViewUserControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:OpenVerse.Decker.View">
+    <UserControl.Resources>
+        <local:PositiveToVisibilityConverter x:Key="PositiveToVisibility"/>
+
+        <Style x:Key="Part"
+               TargetType="Image">
+            <Setter Property="RenderOptions.BitmapScalingMode"
+                    Value="HighQuality"/>
+        </Style>
+        <Style x:Key="Number"
+               TargetType="Image"
+               BasedOn="{StaticResource Part}">
+            <Setter Property="Width"
+                    Value="72"/>
+            <Setter Property="Height"
+                    Value="72"/>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <!-- The hit box is this frame and not the icon, because the icon moves while it is dragged -->
+        <Border x:Name="ItemFrame"
+                Background="Transparent"
+                MouseLeftButtonDown="ItemFrame_MouseLeftButtonDown"
+                MouseMove="ItemFrame_MouseMove"
+                MouseLeftButtonUp="ItemFrame_MouseLeftButtonUp"
+                LostMouseCapture="ItemFrame_LostMouseCapture"
+                MouseRightButtonUp="ItemFrame_MouseRightButtonUp"
+                MouseLeave="ItemFrame_MouseLeave"/>
+
+        <!-- Sizes and places are those of the client's CardListTemplate, without the empty edge around the frames -->
+        <Viewbox x:Name="GhostIcon"
+                 IsHitTestVisible="False"
+                 RenderTransformOrigin="0.5,0.5">
+            <Viewbox.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform x:Name="GhostScale"/>
+                    <TranslateTransform x:Name="GhostTranslate"/>
+                </TransformGroup>
+            </Viewbox.RenderTransform>
+
+            <Canvas Width="213"
+                    Height="288">
+                <local:ArtworkBox x:Name="ArtworkHost"
+                                  Canvas.Left="28"
+                                  Canvas.Top="55"
+                                  Width="174"
+                                  Height="214"/>
+                <Image x:Name="FrameImage"
+                       Style="{StaticResource Part}"
+                       Canvas.Left="-13"
+                       Canvas.Top="-7"
+                       Width="256"
+                       Height="316"/>
+                <Image x:Name="GemImage"
+                       Style="{StaticResource Part}"
+                       Stretch="Fill"
+                       Canvas.Left="110"
+                       Canvas.Top="263.5"
+                       Width="10"
+                       Height="15"/>
+                <Image x:Name="CostImage"
+                       Style="{StaticResource Number}"
+                       Canvas.Left="-9"
+                       Canvas.Top="0.8"/>
+                <Image x:Name="ResurgentImage"
+                       Style="{StaticResource Part}"
+                       Canvas.Left="3.5"
+                       Canvas.Top="69.5"
+                       Width="47"
+                       Height="47"/>
+                <Image x:Name="AttackImage"
+                       Style="{StaticResource Number}"
+                       Canvas.Left="1"
+                       Canvas.Top="213"/>
+                <Image x:Name="LifeImage"
+                       Style="{StaticResource Number}"
+                       Canvas.Left="149"
+                       Canvas.Top="213"/>
+
+                <local:NameRibbon Canvas.Left="56"
+                                  Canvas.Top="30"
+                                  Width="146"
+                                  Height="24">
+                    <TextBlock x:Name="NameText"
+                               FontFamily="{DynamicResource CardNameFont}"
+                               FontSize="19"
+                               Foreground="#FFFDEB"/>
+                </local:NameRibbon>
+
+                <Border Canvas.Right="1"
+                        Canvas.Top="0"
+                        Height="31"
+                        MinWidth="50"
+                        CornerRadius="5"
+                        Background="#F0121418"
+                        BorderBrush="#B0FFFDEB"
+                        BorderThickness="1.5"
+                        Visibility="{Binding Count, Converter={StaticResource PositiveToVisibility}}">
+                    <TextBlock Text="{Binding Count, StringFormat=×{0}}"
+                               FontFamily="{DynamicResource CardNameFont}"
+                               FontSize="25"
+                               Foreground="#FFFDEB"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"/>
+                </Border>
+            </Canvas>
+        </Viewbox>
+    </Grid>
+</UserControl>

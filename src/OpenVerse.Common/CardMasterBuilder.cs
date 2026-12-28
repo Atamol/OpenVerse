@@ -34,6 +34,8 @@ public static class CardMasterBuilder
         return s;
     }
 
+    public static long CardOfHash(string hash) => hash.Aggregate(0L, (id, digit) => id * 64 + HashDigits.IndexOf(digit));
+
     static bool IsBuildable(int id) => id / 1_000_000 is >= 100 and <= 129;
 
     public static string BuildCsv(Stream shadowverseJson, IReadOnlyDictionary<int, string[]>? textIds = null,

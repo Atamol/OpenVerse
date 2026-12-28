@@ -1,0 +1,56 @@
+<UserControl x:Class="OpenVerse.Decker.View.DeckCodeDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             HorizontalAlignment="Center"
+             VerticalAlignment="Center">
+    <Border Style="{StaticResource PopupBox}"
+            Padding="24,20"
+            Width="540">
+        <StackPanel>
+            <TextBlock Text="{DynamicResource DeckCodeButton}"
+                       FontSize="15"
+                       FontWeight="Bold"/>
+            <DockPanel Margin="0,8,0,6">
+                <Button x:Name="CodeCopyButton"
+                        Content="{DynamicResource CopyButton}"
+                        DockPanel.Dock="Right"
+                        MinWidth="124"
+                        Margin="8,0,0,0"
+                        IsEnabled="False"
+                        Click="CodeCopyButton_Click"/>
+                <TextBox x:Name="CodeBox"
+                         IsReadOnly="True"
+                         FontSize="18"/>
+            </DockPanel>
+            <TextBlock x:Name="CodeNote"
+                       TextWrapping="Wrap"
+                       MinHeight="34"
+                       Foreground="{DynamicResource SubTextBrush}"/>
+
+            <TextBlock Text="URL"
+                       FontSize="15"
+                       FontWeight="Bold"
+                       Margin="0,14,0,0"/>
+            <DockPanel Margin="0,8,0,6">
+                <Button x:Name="UrlCopyButton"
+                        Content="{DynamicResource CopyButton}"
+                        DockPanel.Dock="Right"
+                        MinWidth="124"
+                        Margin="8,0,0,0"
+                        Click="UrlCopyButton_Click"/>
+                <TextBox x:Name="UrlBox"
+                         IsReadOnly="True"/>
+            </DockPanel>
+            <TextBlock Text="{DynamicResource DeckUrlNote}"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource SubTextBrush}"/>
+
+            <Button x:Name="CloseButton"
+                    Content="{DynamicResource CloseButton}"
+                    HorizontalAlignment="Right"
+                    Margin="0,18,0,0"
+                    Padding="16,7"
+                    Click="CloseButton_Click"/>
+        </StackPanel>
+    </Border>
+</UserControl>

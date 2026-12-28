@@ -1,0 +1,39 @@
+<UserControl x:Class="OpenVerse.Decker.View.DescUserControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Layout">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+
+        <Border x:Name="CardBox"
+                Grid.Column="1"
+                Style="{StaticResource PopupBox}">
+            <ScrollViewer x:Name="CardScroller"
+                          VerticalScrollBarVisibility="Auto"
+                          Focusable="False">
+                <StackPanel x:Name="CardPanel"/>
+            </ScrollViewer>
+        </Border>
+
+        <Border x:Name="LinkBox"
+                Style="{StaticResource PopupBox}"
+                Visibility="Collapsed">
+            <DockPanel>
+                <Button x:Name="BackButton"
+                        DockPanel.Dock="Top"
+                        HorizontalAlignment="Left"
+                        Margin="0,0,0,10"
+                        Padding="9,3"
+                        Click="BackButton_Click"/>
+                <ScrollViewer x:Name="LinkScroller"
+                              VerticalScrollBarVisibility="Auto"
+                              Focusable="False">
+                    <StackPanel x:Name="LinkPanel"/>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

@@ -67,7 +67,7 @@ public class DeckCodeTests : IDisposable
     public void UnknownCodeReportsInvalid()
     {
         var res = _handler.Handle("""{"deck_code":"ZZZZZZ"}""");
-        Assert.NotEqual(1, res.ResultCode); // anything but 1 makes the client show 存在しないコード
+        Assert.NotEqual(1, res.ResultCode);
     }
 
     [Fact]

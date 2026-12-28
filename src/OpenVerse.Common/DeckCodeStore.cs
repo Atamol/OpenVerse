@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 
 namespace OpenVerse.Common;
@@ -5,6 +6,10 @@ namespace OpenVerse.Common;
 public sealed class DeckCodeStore
 {
     public sealed record Entry(int Clan, int SubClan, int Format, int[] CardIds, string? RotationId);
+
+    const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+    public static string DefaultPath => Path.Combine(Directory.CreateDirectory(Layout.Data).FullName, "deckcodes.db");
 
     readonly string _connString;
 
@@ -42,6 +47,23 @@ public sealed class DeckCodeStore
         cmd.CommandText = "SELECT 1 FROM deck_codes WHERE code = $c";
         cmd.Parameters.AddWithValue("$c", code);
         return cmd.ExecuteScalar() is not null;
+    }
+
+    public string Add(Entry e)
+    {
+        var code = NewCode();
+        Save(code, e);
+        return code;
+    }
+
+    string NewCode()
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            var code = RandomNumberGenerator.GetString(Alphabet, 6);
+            if (!Exists(code)) return code;
+        }
+        return "OV" + RandomNumberGenerator.GetInt32(1000, 9999);
     }
 
     public void Save(string code, Entry e)

@@ -10,7 +10,7 @@ public static class BaseCardIdMap
     const int CardIdCol = 0;
     const int BaseCardIdCol = 63;
 
-    // Only the real master. The reconstruction makes up its own foil ids, and a map that disagrees with the deck would
+    // only the real master. The reconstruction makes up its own foil ids, and a map that disagrees with the deck would
     // set a wrong highlander bit
     public static Dictionary<int, int> Load(string dataDir)
     {
@@ -43,7 +43,7 @@ public static class BaseCardIdMap
     }
 
     // The voice columns are quoted and hold commas, and base_card_id comes after them
-    internal static List<string> SplitCsv(string line)
+    public static List<string> SplitCsv(string line)
     {
         var fields = new List<string>();
         var cur = new StringBuilder();
