@@ -13,20 +13,20 @@
      <sys:String x:Key="CloseButton">閉じる</sys:String>
 
      <sys:String x:Key="StartLoading">カードを読み込んでいます</sys:String>
-     <sys:String x:Key="StartNoPlayer">OpenVerseから一度ゲームを起動した後で，もう一度開いてください．</sys:String>
-     <sys:String x:Key="StartNoCards">ゲームがまだカードのデータをダウンロードしていません．OpenVerseから一度ゲームを起動した後で，もう一度開いてください．</sys:String>
-     <sys:String x:Key="StartFailed">うまくいきませんでした: *</sys:String>
+     <sys:String x:Key="StartNoPlayer">OpenVerseからゲームを一度起動し，デッキビルダーを開き直してください．</sys:String>
+     <sys:String x:Key="StartNoCards">カードデータがダウンロードされていません．OpenVerseからゲームを一度起動し，デッキビルダーを開き直してください．</sys:String>
+     <sys:String x:Key="StartFailed">エラーが発生しました: *</sys:String>
 
      <sys:String x:Key="DeckListHeader">デッキ一覧</sys:String>
      <sys:String x:Key="DeckListAddButton">+ 新しいデッキを作成</sys:String>
      <sys:String x:Key="DeckListFromCode">デッキコードから作成</sys:String>
      <sys:String x:Key="CodeInputHint">デッキコード，またはURL</sys:String>
      <sys:String x:Key="CreateButton">作成</sys:String>
-     <sys:String x:Key="CodeSearching">デッキコードを探しています</sys:String>
-     <sys:String x:Key="CodeInvalid">デッキコードにもデッキのURLにもなっていません．</sys:String>
-     <sys:String x:Key="CodeUnknown">このデッキコードは見つかりませんでした．コードは，作成したホストに30日間だけ残ります．</sys:String>
-     <sys:String x:Key="CodeHostSilent">このデッキコードはこのPCには無く，前回参加したホストにも繋がりませんでした．</sys:String>
-     <sys:String x:Key="CodeUnknownCards">このゲームに無いカードが入っているため，作成できません．</sys:String>
+     <sys:String x:Key="CodeSearching">デッキコードを検索しています</sys:String>
+     <sys:String x:Key="CodeInvalid">デッキコードまたはデッキのURLではありません．</sys:String>
+     <sys:String x:Key="CodeUnknown">デッキコードが見つかりませんでした．デッキコードは，作成したホストに30日間保存されます．</sys:String>
+     <sys:String x:Key="CodeHostSilent">デッキコードがこのPCに無く，前回参加したホストにも接続できませんでした．</sys:String>
+     <sys:String x:Key="CodeUnknownCards">ゲームに存在しないカードが含まれているため，作成できません．</sys:String>
      <sys:String x:Key="DeckListLanguage">言語</sys:String>
      <sys:String x:Key="DeckListCardLanguage">カードの言語</sys:String>
      <sys:String x:Key="DeckListDarkTheme">ダークテーマ</sys:String>
@@ -57,10 +57,10 @@
      <sys:String x:Key="DeckCodeButton">デッキコード</sys:String>
      <sys:String x:Key="Copied">コピーしました</sys:String>
      <sys:String x:Key="DeckCodeAsking">ホスト (*) に登録しています</sys:String>
-     <sys:String x:Key="DeckCodeOnHost">ホスト (*) で遊ぶときに，ゲームとデッキビルダーで使えます (30日間)．</sys:String>
-     <sys:String x:Key="DeckCodeHostSilent">ホスト (*) に繋がらないため，このPCがホストのときだけ使えます (30日間)．</sys:String>
-     <sys:String x:Key="DeckCodeHere">このPCがホストのときに，ゲームとデッキビルダーで使えます (30日間)．</sys:String>
-     <sys:String x:Key="DeckUrlNote">どのホストで遊ぶときでも，デッキビルダーで期限なく使えます．</sys:String>
+     <sys:String x:Key="DeckCodeOnHost">ホスト (*) への参加中に，ゲームとデッキビルダーで使用できます (30日間)．</sys:String>
+     <sys:String x:Key="DeckCodeHostSilent">ホスト (*) に接続できないため，このPCがホストのときだけ使用できます (30日間)．</sys:String>
+     <sys:String x:Key="DeckCodeHere">このPCがホストの場合に，ゲームとデッキビルダーで使用できます (30日間)．</sys:String>
+     <sys:String x:Key="DeckUrlNote">どのホストでも，デッキビルダーで使用できます (期限なし)．</sys:String>
 
      <sys:String x:Key="TypeFollower">フォロワー</sys:String>
      <sys:String x:Key="TypeSpell">スペル</sys:String>

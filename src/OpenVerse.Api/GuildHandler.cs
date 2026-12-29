@@ -83,12 +83,12 @@ public sealed class GuildHandler
                 : $"アンリミテッド解放 / Unlimited unlock: {state}",
             ["guild_emblem_id"] = 1L,
             ["description"] = pending
-                ? "ホームに戻ると確認が出ます．タイトルへ戻るを押すと入り直して反映されます．\n" +
+                ? "ホームに戻ると確認画面が表示されます．「タイトルへ戻る」を押し，再度ログインすると反映されます．\n" +
                   "Go back home and a dialog shows up. Its back to title button logs you in again and applies it."
                 : on
-                    ? "リサージェントカードが使えます．同名は40枚まで入ります．戻すにはもう一度ギルドを開いてください．\n" +
+                    ? "リサージェントカードを使用でき，同名カードを40枚まで入れられます．もう一度ギルドを開くとオフになります．\n" +
                       "Resurgent cards are allowed and a deck can hold up to 40 copies of a card. Open guild again to turn it off."
-                    : "ギルドをもう一度開くとオンになります．オンの間はリサージェントカードが解禁され，同名カードを40枚まで入れられます．\n" +
+                    : "もう一度ギルドを開くとオンになります．オンの間は，リサージェントカードを使用でき，同名カードを40枚まで入れられます．\n" +
                       "Open guild again to turn it on. While it is on, resurgent cards are allowed and a deck can hold up to 40 copies of a card.",
             ["join_condition"] = OnlyInvite,
             ["activity"] = Unlimited,

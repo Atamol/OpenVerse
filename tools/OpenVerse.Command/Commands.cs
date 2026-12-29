@@ -55,18 +55,18 @@ public sealed class Commands(Machine on)
         使い方: openverse <コマンド>
 
           status              サーバーの状態を表示する
-          start               サーバーを動かす (マシンの起動時にも自動で動く)
-          stop                サーバーを止める (次にstartするまで動かない)
-          restart             サーバーを動かし直す
-          log [-f]            ログの最後を表示する (-fで続きも表示する)
+          start               サーバーを起動する (マシンの起動時にも自動で起動する)
+          stop                サーバーを停止する (次にstartするまで起動しない)
+          restart             サーバーを再起動する
+          log [-f]            ログの末尾を表示する (-fで以降のログも表示する)
           config              設定の一覧を表示する
-          config NAME VALUE   設定を変える (VALUEをdefaultにすると元に戻る)
+          config NAME VALUE   設定を変更する (VALUEをdefaultにするとデフォルト値に戻る)
           update [FILE]       最新版に更新する (FILEを指定すると，そのdebをインストールする)
-          import FOLDER       WindowsのPCで作ったカードのデータを取り込む
+          import FOLDER       Windowsで生成したデータを取り込む
           version             バージョンを表示する
 
         設定の変更と，start，stop，restart，log，update，importには，sudoが必要です．
-        使用中のルームがあると，サーバーを止める前に確認します (-yを付けると確認しません)．
+        使用中のルームがある場合は，サーバーの停止前に確認します (-yを付けると確認しません)．
         """, """
         Usage: openverse <command>
 
@@ -96,7 +96,7 @@ public sealed class Commands(Machine on)
     {
         if (State != "inactive") return Describe(await Answer(on.Glance));
         on.Say($"OpenVerse {BuildInfo.Version}");
-        on.Say(L("状態: 止まっています", "State: stopped"));
+        on.Say(L("状態: 停止中", "State: stopped"));
         return 1;
     }
 
@@ -104,11 +104,11 @@ public sealed class Commands(Machine on)
     {
         on.Say($"OpenVerse {BuildInfo.Version}");
         if (answer is not { } server) return NoAnswer();
-        on.Say(L($"状態: 動いています ({server.Started.ToLocalTime():MM-dd HH:mm}から)", $"State: running since {server.Started.ToLocalTime():MM-dd HH:mm}"));
+        on.Say(L($"状態: 稼働中 ({server.Started.ToLocalTime():MM-dd HH:mm}から)", $"State: running since {server.Started.ToLocalTime():MM-dd HH:mm}"));
         on.Say(L("アドレス: ", "Address: ") + string.Join(", ", Addresses().Select(a => Port == HostAddress.DefaultPort ? a : $"{a}:{Port}")));
         on.Say(L($"使用中のルーム: {server.Rooms}", $"Rooms in use: {server.Rooms}") + (server.MaxRooms is { } max ? L($" (最大{max})", $" (up to {max})") : ""));
         on.Say(L("メモリ: ", "Memory: ") + $"{server.Memory >> 20} MB");
-        if (!server.Engine) on.Say(L("対戦エンジン: 動いていません (理由はログのEngineの行に出ています)", "Battle engine: off (the Engine line in the log says why)"));
+        if (!server.Engine) on.Say(L("バトルエンジン: 停止中 (理由はログのEngineの行を参照)", "Battle engine: off (the Engine line in the log says why)"));
         return 0;
     }
 
@@ -134,7 +134,7 @@ public sealed class Commands(Machine on)
     int NoAnswer()
     {
         if (on.Read("systemctl", "show", Unit, "-p", "ExecMainStatus", "--value") == NoData)
-            return Fail(L($"カードのデータがありません．Windowsでホストになったときにできた{Layout.CardMasterName}とengineフォルダを，このマシンの1つのフォルダにコピーしてから取り込んでください: sudo openverse import フォルダ",
+            return Fail(L($"必要なデータがありません．Windowsで「ホストになる」を押すと生成される{Layout.CardMasterName}とengineフォルダを，このマシンの1つのフォルダにコピーしてから取り込んでください: sudo openverse import フォルダ",
                 $"There is no card data. Hosting once on Windows makes {Layout.CardMasterName} and the engine folder. Copy both into one folder on this machine, then: sudo openverse import FOLDER"));
         on.Complain(L("サーバーが応答しません．ログ:", "The server does not answer. Its log:"));
         // The reason for a crash stands above a page of stack frames, and systemd may have tried again since
@@ -147,7 +147,7 @@ public sealed class Commands(Machine on)
     async Task<int> Start(string how = "start")
     {
         if (!Active && !on.Free(Port))
-            return Fail(L($"{Port}番は，他のプログラムが使っています．ポートを変えてから，もう一度動かしてください: sudo openverse config port 番号",
+            return Fail(L($"{Port}番ポートは他のプログラムが使用しています．ポートを変更してから，もう一度起動してください: sudo openverse config port 番号",
                 $"Port {Port} is taken by another program. Pick another one, then start again: sudo openverse config port NUMBER"));
         if (on.Run("systemctl", "enable", "--quiet", Unit) != 0 || on.Run("systemctl", how, Unit) != 0) return 1;
         return Describe(await Answer(on.Patience));
@@ -158,7 +158,7 @@ public sealed class Commands(Machine on)
         if (!await MayCutOff()) return 1;
         var code = on.Run("systemctl", "disable", "--now", "--quiet", Unit);
         if (State == "failed") on.Run("systemctl", "reset-failed", Unit);
-        if (code == 0) on.Say(L("サーバーを止めました．", "The server is stopped."));
+        if (code == 0) on.Say(L("サーバーを停止しました．", "The server is stopped."));
         return code;
     }
 
@@ -168,10 +168,10 @@ public sealed class Commands(Machine on)
         var rooms = (await Answer(on.Glance))?.Rooms;
         if (rooms == 0 || !Active) return true;
         var why = rooms is null
-            ? L("サーバーが応答しないので，使用中のルームがあるか分かりません．", "The server does not answer, so there may be rooms in use.")
-            : L($"使用中のルームがあり ({rooms})，止めると対戦が切れます．", $"Rooms are in use ({rooms}), and this cuts them off.");
+            ? L("サーバーが応答しないため，使用中のルームの有無を確認できません．", "The server does not answer, so there may be rooms in use.")
+            : L($"使用中のルームがあり ({rooms})，停止すると対戦が切断されます．", $"Rooms are in use ({rooms}), and this cuts them off.");
         if (on.Ask(why + L("続けますか？", " Go on?")) is { } answer) return _yes = answer;
-        on.Complain(why + L("何もせずに終わります (それでも行うなら-yを付けてください)．", " Nothing was done. Add -y to do it anyway."));
+        on.Complain(why + L("処理を中止しました (続行する場合は-yを付けてください)．", " Nothing was done. Add -y to do it anyway."));
         return false;
     }
 
@@ -193,7 +193,7 @@ public sealed class Commands(Machine on)
     {
         var setting = Settings.All.FirstOrDefault(s => s.Name == name);
         var names = Settings.All.Select(s => s.Name);
-        if (setting is null) on.Complain(L($"{name}という設定はありません．使えるのは{string.Join("，", names)}です．", $"There is no setting called {name}, only {string.Join(", ", names)}."));
+        if (setting is null) on.Complain(L($"{name}という設定はありません．指定できるのは{string.Join("，", names)}です．", $"There is no setting called {name}, only {string.Join(", ", names)}."));
         return setting;
     }
 
@@ -201,12 +201,12 @@ public sealed class Commands(Machine on)
     {
         if (Find(name) is not { } setting) return 1;
         if ((value == "default" || value == setting.Default ? setting.Default : setting.Clean(value)) is not { } clean)
-            return Fail(L($"{value}は使えません．", $"{value} can't be used. ") + $"{setting.Name}: {L(setting.Ja, setting.En)}");
+            return Fail(L($"{value}は指定できません．", $"{value} can't be used. ") + $"{setting.Name}: {L(setting.Ja, setting.En)}");
         var restart = clean != _settings.Get(setting) && Wanted;
         if (clean != _settings.Get(setting))
         {
             if (setting == Settings.All[0] && !on.Free(int.Parse(clean)))
-                return Fail(L($"{clean}番は，他のプログラムが使っています．", $"Port {clean} is taken by another program."));
+                return Fail(L($"{clean}番ポートは他のプログラムが使用しています．", $"Port {clean} is taken by another program."));
             if (!await MayCutOff()) return 1;
             _settings.Set(setting, clean);
         }
@@ -224,8 +224,8 @@ public sealed class Commands(Machine on)
         // The service user owns this folder, so the service must not be running while root writes there
         if (Active) on.Run("systemctl", "stop", Unit);
         var copied = on.Run("mkdir", "-p", on.Data) == 0 && Copy(cards, Layout.CardMasterName) && Copy(engine, "engine");
-        if (copied) on.Say(L("カードのデータを取り込みました．", "The card data is in place."));
-        if (copied && !wanted) on.Say(L("サーバーを動かすには: sudo openverse start", "To start the server: sudo openverse start"));
+        if (copied) on.Say(L("データを取り込みました．", "The card data is in place."));
+        if (copied && !wanted) on.Say(L("サーバーを起動するには: sudo openverse start", "To start the server: sudo openverse start"));
         var started = wanted ? await Start() : 0;
         return copied ? started : 1;
     }
@@ -248,7 +248,7 @@ public sealed class Commands(Machine on)
         try { update = await on.Newer(Package); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException)
         {
-            return Fail(L($"GitHubに新しい版を問い合わせられませんでした: {e.Message}", $"GitHub could not be asked for a newer version: {e.Message}"));
+            return Fail(L($"新しいバージョンを確認できませんでした: {e.Message}", $"GitHub could not be asked for a newer version: {e.Message}"));
         }
         if (update is null)
         {

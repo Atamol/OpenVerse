@@ -31,7 +31,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
         status(L("データを準備しています", "Preparing the data"));
         var ready = await Task.Run(() => GameData.Prepare(game, GameInstall.ClientData(), Layout.Data, Log), stop);
         if (!ready.CardMaster)
-            throw new PlayerError(L("このPCのゲームにカードのデータがありません．一度だれかのホストに参加すると用意できます．",
+            throw new PlayerError(L("このPCのゲームにカードデータがありません．他のホストに一度参加すると取得できます．",
                                     "The game on this PC has no card data. Joining someone's host once gets it."));
 
         await StartServer(FreePort(HostAddress.DefaultPort), stop);
@@ -50,7 +50,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
         {
             using var version = await http.GetAsync("openverse/version", stop);
             if (!version.IsSuccessStatusCode)
-                throw new PlayerError(L("ホストのOpenVerseが古い版です．0.5.0以降に更新してもらってください．", "The host runs an old OpenVerse. It needs 0.5.0 or later."));
+                throw new PlayerError(L("ホストのOpenVerseが古いバージョンです．0.5.0以降への更新が必要です．", "The host runs an old OpenVerse. It needs 0.5.0 or later."));
             Log($"host {host} runs {await version.Content.ReadAsStringAsync(stop)}, this is {BuildInfo.Version}");
 
             using var name = new HttpRequestMessage(HttpMethod.Post, "openverse/name") { Content = new StringContent(NameToUse() ?? "") };
@@ -61,7 +61,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !stop.IsCancellationRequested)
         {
             Log($"host {host}: {e.Message}");
-            throw new PlayerError(L($"{host}に繋がりません．アドレスと，ホストがOpenVerseを起動しているかを確かめてください．",
+            throw new PlayerError(L($"{host}に接続できません．アドレスと，ホストがOpenVerseを起動しているかを確認してください．",
                                     $"Can't reach {host}. Check the address and that the host has OpenVerse running."));
         }
         settings.Joined = host;
@@ -140,7 +140,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
             }
             catch (SocketException) { }
         }
-        throw new PlayerError(L($"{from}番から先のポートがすべて使われています．", $"Every port from {from} on is taken."));
+        throw new PlayerError(L($"{from}番以降のポートがすべて使用中です．", $"Every port from {from} on is taken."));
     }
 
     async Task StartServer(int port, CancellationToken stop, string? host = null)
@@ -168,7 +168,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
             if (line is null) return;
             Log(line);
             if (line.StartsWith("Bundles: indexing", StringComparison.Ordinal))
-                status(L("ゲームのファイルを調べています (初回だけ1〜2分かかります)", "Looking through the game's files (a minute or two, the first time only)"));
+                status(L("ゲームのファイルを確認しています (初回だけ1〜2分かかります)", "Looking through the game's files (a minute or two, the first time only)"));
         }
         p.OutputDataReceived += (_, e) => Line(e.Data);
         p.ErrorDataReceived += (_, e) => Line(e.Data);
@@ -178,7 +178,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
         while (true)
         {
             stop.ThrowIfCancellationRequested();
-            if (p.HasExited) throw new PlayerError(L("サーバーを起動できませんでした．ログを確かめてください．", "The server could not start. The log says why."));
+            if (p.HasExited) throw new PlayerError(L("サーバーを起動できませんでした．ログを確認してください．", "The server could not start. The log says why."));
             using var tcp = new TcpClient();
             try { await tcp.ConnectAsync(IPAddress.Loopback, port, stop); return; }
             catch (SocketException) { await Task.Delay(200, stop); }
@@ -193,7 +193,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
         catch (InvalidDataException e)
         {
             Log(e.ToString());
-            throw new PlayerError(L("このゲームの版には対応していません．", "This build of the game isn't supported."));
+            throw new PlayerError(L("このバージョンのゲームには対応していません．", "This build of the game isn't supported."));
         }
         catch (ArgumentException) { throw new PlayerError(L("ホストのアドレスが長すぎます．", "The host's address is too long.")); }
         catch (IOException e) when ((e.HResult & 0xFFFF) is 0x70 or 0x27)  // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
@@ -203,7 +203,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
         catch (IOException e)
         {
             Log(e.ToString());
-            throw new PlayerError(L("ゲームのファイルを準備できませんでした．ゲームが起動したままなら閉じてください．", "Couldn't prepare the game's files. Close the game if it is still open."));
+            throw new PlayerError(L("ゲームのファイルを準備できませんでした．ゲームが起動している場合は終了してください．", "Couldn't prepare the game's files. Close the game if it is still open."));
         }
 
         await WaitForSteam(stop);
@@ -226,7 +226,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
             if (server is { HasExited: true } && !_game.HasExited)
             {
                 Log($"server: ended with {server.ExitCode}");
-                throw new PlayerError(L("サーバーが停止しました．ログを確かめてください．", "The server stopped. The log says why."));
+                throw new PlayerError(L("サーバーが停止しました．ログを確認してください．", "The server stopped. The log says why."));
             }
             await playing;
             Log($"game: {(_game.HasExited ? $"closed with {_game.ExitCode}" : "its window closed")} after {(DateTime.UtcNow - started).TotalSeconds:F0} s");
@@ -245,7 +245,7 @@ sealed class GameSession(LauncherSettings settings, Action<string> status) : IDi
         }
         // The client allows one copy of itself at a time and leaves without a word when there is another
         if (DateTime.UtcNow - started < TimeSpan.FromSeconds(8))
-            throw new PlayerError(L("ゲームがすぐに終了しました．Steamにログインしているかと，他にShadowverseが起動していないかを確かめてください．",
+            throw new PlayerError(L("ゲームがすぐに終了しました．Steamにログインしていることと，他にShadowverseが起動していないことを確認してください．",
                                     "The game closed right away. Check that you are signed in to Steam and that no other Shadowverse is open."));
     }
 
