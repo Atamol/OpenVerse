@@ -23,7 +23,11 @@ public partial class CoreWindow : Window
         Width = Math.Min(config.WindowWidth ?? Width, SystemParameters.WorkArea.Width);
         Height = Math.Min(config.WindowHeight ?? Height, SystemParameters.WorkArea.Height);
         WindowState = config.Maximized ? WindowState.Maximized : WindowState.Normal;
-        SourceInitialized += (_, _) => Theme.PaintTitleBar(this);
+        SourceInitialized += (_, _) =>
+        {
+            Theme.PaintTitleBar(this);
+            TaskbarIcon.Set(this);
+        };
         Focused.IsVisibleChanged += (_, _) => _hasNewContent = true;
         ShowScreen(new StartScreen(this));
     }

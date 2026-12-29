@@ -8,7 +8,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>openverse-decker</AssemblyName>
     <RootNamespace>OpenVerse.Decker</RootNamespace>
-    <ApplicationIcon>..\OpenVerse.Launcher\openverse.ico</ApplicationIcon>
+    <ApplicationIcon>decker.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

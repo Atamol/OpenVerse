@@ -24,7 +24,8 @@ sealed class MainWindow : Form
     public MainWindow(string[] args)
     {
         Text = Title;
-        Icon = new(typeof(MainWindow).Assembly.GetManifestResourceStream("openverse.ico")!);
+        // The taskbar draws at this size and would shrink the default 32 px icon
+        Icon = new(typeof(MainWindow).Assembly.GetManifestResourceStream("openverse.ico")!, LogicalToDeviceUnits(new Size(24, 24)));
         Font = new(SystemFonts.MessageBoxFont!.FontFamily, 10.5f);
         AutoScaleDimensions = new(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -98,7 +99,7 @@ sealed class MainWindow : Form
         catch (OperationCanceledException) when (_session.IsCancellationRequested) { }
         catch (PlayerError e) { _error.Text = e.Message; }
         catch (GameNotFound) { AskForGame(); }
-        catch (Exception e) { _error.Text = L("うまくいきませんでした: ", "Something went wrong: ") + e.Message; }
+        catch (Exception e) { _error.Text = L("エラーが発生しました: ", "Something went wrong: ") + e.Message; }
         finally
         {
             try { if (session is not null) await Task.Run(session.Dispose); }
@@ -173,11 +174,11 @@ sealed class MainWindow : Form
     async Task Notices()
     {
         if (OldSetup.Left())
-            Notice(L("以前の版が変えたWindowsの設定 (hostsと証明書) が残っています．", "An older version left changes in Windows (hosts and a certificate)."),
+            Notice(L("以前のバージョンで変更されたWindowsの設定 (hostsと証明書) が残っています．", "An older version left changes in Windows (hosts and a certificate)."),
                 L("元に戻す", "Undo them"), async _ => { if (await OldSetup.RemoveAsAdmin()) HideNotice(); });
 
         if (await Updates.Find() is { } update)
-            Notice(L($"新しい版 ({update.Version}) があります．", $"Version {update.Version} is out."), L("更新する", "Update"), async button =>
+            Notice(L($"新しいバージョン ({update.Version}) があります．", $"Version {update.Version} is out."), L("更新する", "Update"), async button =>
             {
                 _start.Enabled = false;
                 _error.Text = "";
@@ -191,7 +192,7 @@ sealed class MainWindow : Form
                 {
                     (_start.Enabled, button.Text) = (true, L("更新する", "Update"));
                     _error.Text = L("更新できませんでした: ", "The update failed: ")
-                        + (e is OperationCanceledException ? L("ダウンロードが途中で止まりました．", "The download stalled.") : e.Message);
+                        + (e is OperationCanceledException ? L("ダウンロードが中断されました．", "The download stalled.") : e.Message);
                 }
             });
     }
