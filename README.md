@@ -1,137 +1,99 @@
-![](https://progress-bar.xyz/82?width=100&title=Progress:)
-
-### [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/VMjWKegucJ)
-
-### ![en](https://flagcdn.com/20x15/gb.png) [English Here](README.en.md)
-
 # OpenVerse
 
-2026年7月1日 (水) 11:00にサービスが終了した，Shadowverse (Steam版) のエミュレーションサーバープロジェクト．  
-サービス終了後も，デッキ編成，CPとの対戦，ルームマッチができます．
+[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/VMjWKegucJ)　![en](https://flagcdn.com/20x15/gb.png) [English](README.en.md)
 
-## 機能
-
-自分でサーバーを立てると，次の機能が使えます:
-- デッキの編成
-- 全カードの無償化
-- CP戦
-- ルームマッチ
-
-なお，
-- パズル
-- ランクマッチ
-- ガチャ
-- 課金
-
-などその他の機能は，現時点では視野に入れていません．
-
-## 進捗
-
-ルームマッチはほぼ実装済みで対戦できますが，一部の効果で同期ずれが残っているため，修正を進めています．フェーズごとの進捗は[roadmap](docs/roadmap.md)から確認できます．
+2026年7月1日にサービスが終了した，Shadowverse (Steam版) の非公式エミュレーションサーバーです．  
+自分のPCにサーバーを立て，全カードが使えるデッキ編成，CP戦，ルームマッチができます．
 
 ![](https://progress-bar.xyz/82?width=500&title=Progress:)
 
-- [x] プロジェクトの設計
-- [x] クライアントの解析 (暗号，通信フォーマット，エンドポイント)
-- [x] ホームなどのUI
-- [x] 全カード，ボイス，スリーブの解放
-- [x] デッキ編成
-- [x] 対CP
-- [x] ルームマッチ
+ルームマッチでは，一部のカードの効果で同期がずれることがあります．パズル，ランクマッチ，ガチャ，課金には対応していません．
 
-## 仕組み
+## インストールと起動
 
-公式サーバーの代わりに，OpenVerseがSteamクライアントとHTTPおよびSocket.IOで通信します:
-- APIサーバー (HTTP): ログイン，カードマスター，デッキ情報，ルームマッチ
-- バトルサーバー (Socket.IO): オンライン対戦
-- CDN (APIサーバーの`/dl/`): ゲームアセット
+Steam版のShadowverseがインストール済みで，ゲームデータが残っているWindows PCが必要です．Steamでゲームの言語を変更するとデータが削除されるため，変更しないでください．
 
-APIのリクエストとレスポンスは，JSONをMessagePackで包み，AESで暗号化します．通信の仕様は[protocol.md](docs/protocol.md)，サーバーの構成は[server-design.md](docs/server-design.md)，対戦の同期は[desync.md](docs/desync.md)，アンリミテッド解放は[unlock.md](docs/unlock.md)に記載しています．  
-ランチャーは，Steamのゲームを複製し，複製の接続先を自前のサーバーに変えて起動します．元のゲームとWindowsの設定は変更しません．
+1. [Releases](https://github.com/Atamol/OpenVerse/releases)から`OpenVerse-Setup.exe`をダウンロードして実行する
+2. Steamにログインした状態でOpenVerseを起動し，「ホストになる」を押す (1人でプレイする場合も同様)
 
-## 構成
+ゲームをコピーして起動するため，元のゲームは変更されません．
 
-サーバーはWindowsとLinux，ランチャーとデッキビルダーはWindowsで動作します．
+## ルームマッチ
 
-- `src/OpenVerse.Common`: 共通の暗号，通信コーデック，型
-- `src/OpenVerse.Api`: HTTP APIサーバー
-- `src/OpenVerse.Battle`: Socket.IOバトルサーバー
-- `src/OpenVerse.Engine`，`src/OpenVerse.EngineHost`，`src/OpenVerse.UnityShim`: クライアントのバトルエンジンをサーバー上で動かす部分
-- `tools/OpenVerse.Launcher`: ランチャー
-- `tools/OpenVerse.Decker`: デッキビルダー
-- `tools/OpenVerse.Command`: Linuxのサーバーを操作する`openverse`コマンド
-- `installer`: Windowsのインストーラーと，Linuxのパッケージ
+ホスト・参加者ともに最新版を利用してください．
 
-## 起動
+1. ホストは「ホストになる」を押し，ゲームが起動したら[アドレス](#ホスティング)を参加者に伝える
+2. 参加者は，「ホストのアドレス」欄にアドレスを入力し，「ホストに参加する」を押す
+3. ゲーム内のルームマッチで，どちらかがルームを作成し，もう一方がルームIDを入力して入室する
 
-サービスが終了する前にSteam版のゲームを遊び，そのデータが残っているWindowsのPCが必要です．Steamでゲームの言語を切り替えると，このデータは消えます．
+## ホスティング
 
-1. [Releases](https://github.com/Atamol/OpenVerse/releases)から`OpenVerse-Setup.exe`をダウンロードし，実行してインストールする
-2. OpenVerseを起動し，どちらかのボタンを押すとゲームが始まる
-   - 「ホストになる」: デッキの編成やCP戦をする場合と，ルームマッチのホストになる場合
-   - 「ホストに参加する」: ホストから聞いたアドレスを入力して，ルームマッチに参加する場合
+### Windows
 
-インストールにも起動にも管理者権限は要りません．インストーラーに署名が無いため，Windowsの警告が出た場合は「詳細情報」から「実行」を選んでください．
+「ホストになる」を押すと，OpenVerseの画面に「アドレス一覧」が表示されます．Windowsファイアウォールの確認画面が表示された場合は，アクセスを許可してください．
 
-新しいバージョンが公開されると，OpenVerseの画面に案内が出ます．「更新する」を押すか，新しい`OpenVerse-Setup.exe`を実行すると更新できます．
-
-### 他の人と対戦する
-
-ホストと参加する人は，どちらも0.5.0以降を使います．VPNで繋ぐか，ルーターでTCPの3001番をホストのPCに転送してください．
-
-参加する人に伝えるアドレスは，VPNの場合はゲームの起動後にOpenVerseの画面に出る「アドレス一覧」のもの，転送する場合はルーターのグローバルIPアドレスです．
-
-ホストのPCでは，はじめてゲームを起動したときに出るWindowsのファイアウォールの確認で，許可を選んでください (管理者権限が必要です)．キャンセルした場合は，Windowsのファイアウォールの設定から後で許可できます．
-
-### デッキの保存
-
-デッキは自分のPCの`%LOCALAPPDATA%\OpenVerse`に保存されます．ホストに参加している間に編集したデッキも同じです．ゲームをアンインストールすると，保存したデッキも使えなくなります．
-
-古いバージョン (0.4.0以前) のデッキは，インストーラーの「古いバージョン (0.4.0以前) のデッキを移動する」にチェックを入れると移動できます．インストールした後でも，`OpenVerse-Setup.exe`をもう一度実行すれば移動できます．デッキのあるフォルダは自動で入りますが，移動されないデッキがあれば，`openverse-launcher.exe`のあるフォルダを選んでください．0.3.0から0.4.0でホストになって作ったデッキは，移動しなくても引き継がれます．
-
-### デッキビルダー
-
-スタートメニューかOpenVerseの画面の「OpenVerse Deck Builder」から開きます．クラスや同名カードの枚数に関係なくデッキを編集でき，リーダースキンも選べます．Ctrlキーを押しながらマウスホイールを回すと，カードの大きさが変わります．ゲームの起動中に保存したデッキは，ゲームのデッキ一覧やルームを開き直すと使えます．
-
-デッキ一覧の上の「入賞デッキ」では，過去の大会で入賞したデッキを期間やクラスごとに見られます．コピーすると，自分のデッキとして編集できます．
-
-デッキのコピーや，デッキコードの発行と読み込みもできます．デッキコードは発行したときのホストで遊ぶ間しか使えませんが，一緒に表示されるURLは，どのホストで遊んでいてもデッキビルダーで読み込めます．
-
-### Linuxでホストする
-
-DebianとUbuntuでは，[Releases](https://github.com/Atamol/OpenVerse/releases)にある`openverse_amd64.deb`でサーバーだけを動かせます．サーバーにゲームは不要ですが，ゲームから作ったデータが必要です．先にWindowsで「ホストになる」を押して一度ゲームを起動し，`%LOCALAPPDATA%\OpenVerse`にできた`card_master_full.csv.gz`と`engine`フォルダを，サーバーの1つのフォルダにまとめてコピーしてください．
-
-```sh
-sudo apt install ./openverse_amd64.deb
-sudo openverse import コピー先のフォルダ
-sudo openverse start
-```
-
-参加する人には，サーバーのアドレスを伝えます．ファイアウォールがある場合は，TCPの3001番を開けてください．
-
-サーバーの操作には`openverse`コマンドを使います．
-
-| コマンド | 内容 |
+| 接続方法 | 参加者に伝えるアドレス |
 | --- | --- |
-| `openverse status` | 動いているか，使用中のルームの数，メモリの使用量を表示する |
-| `sudo openverse start`，`stop`，`restart` | 起動，停止，再起動する．`start`の後は，マシンを再起動しても自動で起動する |
-| `sudo openverse update` | 最新版に更新する．`sudo openverse update ./openverse_amd64.deb`では，指定したファイルをインストールする |
-| `openverse config` | 設定の一覧を表示する |
-| `sudo openverse config port 3005` | 設定を変えて反映する．値を`default`にすると元に戻る |
-| `sudo openverse log -f` | ログを表示し続ける |
+| LAN | 「アドレス一覧」のWi-Fiまたはイーサネットのアドレス |
+| VPN (Radmin VPN，Tailscaleなど) | 「アドレス一覧」のVPNのアドレス |
+| ポート開放 | グローバルIPアドレス (ルーターで，TCP 3001番ポートをホストのPCに転送する) |
 
-使用中のルームがあるときは，対戦が切れる操作の前に確認が出ます．設定の項目は[server-design.md](docs/server-design.md#設定)に記載しています．
+### Linux (Ubuntu 22.04以降，Debian 12以降)
 
-自分でビルドする場合は，[server-design.md](docs/server-design.md#配布)にあるファイルを用意して`build-release.ps1`を実行します．
+1. Windowsで「ホストになる」を押してゲームを起動し，必要なデータを生成する
+2. Linuxにパッケージをインストールする
+
+    ```sh
+    wget https://github.com/Atamol/OpenVerse/releases/latest/download/openverse_amd64.deb
+    sudo apt install ./openverse_amd64.deb
+    mkdir data
+    ```
+
+3. WindowsのPowerShellで，生成されたデータをLinuxにコピーする
+
+    ```powershell
+    cd $env:LOCALAPPDATA\OpenVerse
+    scp -r card_master_full.csv.gz engine ユーザー名@サーバーのアドレス:data
+    ```
+
+4. Linuxでデータを取り込み，サーバーを起動する (ファイアウォールが有効な場合は，TCP 3001番ポートを許可する)
+
+    ```sh
+    sudo openverse import ./data
+    sudo openverse start
+    ```
+
+5. 参加者は，Windows版のOpenVerseでサーバーのアドレスを入力し，「ホストに参加する」を押す
+
+更新するには，`sudo openverse update`を実行します．他のコマンドは`openverse help`で確認できます．
+
+### macOS
+
+未対応・未検証です．
+
+## デッキの作成と共有
+
+デッキビルダー (OpenVerse Deck Builder) では，クラスや同名カードの枚数に制限はなく，大会の入賞デッキもコピーできます．ゲームの起動中に保存したデッキは，ゲーム内のデッキ一覧を開き直すと反映されます．
+
+デッキを共有するには，編集画面の「デッキコード」を押し，表示されたURLを送ります．URLを「デッキコードから作成」に貼り付けると，デッキを読み込めます．
+
+ゲーム内のデッキ編成でも，[クラスと枚数の制限を解除できます](docs/unlock.md)．
+
+## ドキュメント
+
+- [計画と進捗](docs/roadmap.md)
+- [サーバーの設計とビルド方法](docs/server-design.md)
+- [通信仕様](docs/protocol.md)
+- [ルームマッチの同期ずれ](docs/desync.md)
+- [デッキ編成の制限解除 (アンリミテッド解放)](docs/unlock.md)
 
 ## 法的事項
 
-- 本プロジェクトは非公式であり，Cygamesとは無関係です
-- クライアントはユーザーが正規の手段で入手してください
-- OpenVerseが配布するのは，当プロジェクトで書いたプログラムとソースコード，通信の仕様，動作に必要な一覧のデータ (大会デッキやアセットの名前など) であり，逆コンパイルしたコードと，カードの画像や音声などのゲームのアセットは含みません
+- 非公式のプロジェクトであり，Cygamesとは無関係です
+- プレイには正規のクライアントが必要です
+- 逆コンパイルコードやゲームのアセット (画像，音声など) は配布していません
 
 ## ライセンス
 
-TBD
-
-同梱しているライブラリのライセンスは，[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)に記載しています．
+- TBD
+- [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)

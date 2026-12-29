@@ -1,168 +1,119 @@
-### ![en](https://flagcdn.com/20x15/gb.png) [English Here](en/server-design.md)
+# サーバーの設計とビルド方法
 
-# OpenVerseサーバー設計
+![en](https://flagcdn.com/20x15/gb.png) [English](en/server-design.md)
 
-## 構成
+`OpenVerse.Api`が，API，バトル (Socket.IO)，アセット配信 (`/dl/`) を，1つのプロセスと1つのポートで処理します．
 
-| サーバー | 実装 | 役割 |
-| --- | --- | --- |
-| API | C# (ASP.NET Core / Kestrel) | ログイン，カードマスター，デッキ，ルームの管理 |
-| バトル | C# (独自のSocket.IO実装) | PvPの通信 |
-| CDN | APIサーバーの`/dl/` | アセットの配信 |
-| DB | SQLite | デッキ，デッキコード，アンリミテッド解放の状態 |
-
-- 3つのサーバーは1つのプロセス (`OpenVerse.Api`) で動き，1つのポートを使う
-- バトルサーバーを使うのはPvPだけで，CP対戦の進行とAIはクライアントが処理する
-
-## APIサーバー
-
-`Program.cs`がリクエストを各ハンドラに振り分けます．
-
-| ハンドラ | 役割 |
+| フォルダ | 内容 |
 | --- | --- |
-| `DeckHandler` | デッキ編成，大会上位デッキ紹介，スターターデッキ |
-| `PracticeHandler` | CP対戦の相手とデッキの一覧，開始と終了の応答 (結果は記録しない) |
-| `RoomHandler` | ルームの管理 |
-| `DeckCodeHandler` | デッキコードの発行と読み込み |
-| `GuildHandler` | ギルド画面の応答と，[アンリミテッド解放](unlock.md)の切り替え |
+| `src/OpenVerse.Common` | 共通のコード (暗号，デッキ，カードマスター，ゲームへのパッチなど) |
+| `src/OpenVerse.Api` | APIサーバー |
+| `src/OpenVerse.Battle` | バトルサーバー |
+| `src/OpenVerse.Engine` | バトルエンジンの読み込みと管理 |
+| `src/OpenVerse.EngineHost` | クライアントのバトルエンジンを呼び出すコード (.NET Framework 4.8) |
+| `src/OpenVerse.UnityShim` | `UnityEngine.CoreModule.dll`の代替実装 |
+| `tools/OpenVerse.Launcher` | ランチャー (Windows) |
+| `tools/OpenVerse.Decker` | デッキビルダー (Windows) |
+| `tools/OpenVerse.Command` | `openverse`コマンド (Linux) |
 
-`load/index` (ログイン時に読み込むプレイヤーの情報) などの応答は，あらかじめ用意したJSONに所持カード，スリーブ，背景IDを差し込んで返します．所持カードには，通常はデッキに入れられない特殊カード (カードセット90000) も含めて全カードを入れます．特殊カードも入れるのは，所持していないと共有されたデッキから外れるためです．
+## ゲームの接続先の変更
 
-カード名や能力の文章はクライアントのテキストデータにあるため，カードマスター (`card_master`，カードの基本情報を収めたデータ) には文章の代わりにテキストIDを入れます．
+ランチャーは，Steam版のゲームをコピーし，コピーした`Assembly-CSharp.dll`の接続先を書き換えて起動します．
 
-### ルーム数の確認
-
-`RoomHandler`は，ルームを作成する前にバトルサーバーの空きを確認し，空きが無ければエラーを返します．上限の決め方は[desync.md](desync.md#ルーム数の上限)に記載しています．
-
-### プレイヤーとデッキ
-
-デッキは，クライアントがヘッダ`UDID`で送る値ごとに保存します．参加する側のデッキは参加する側のPCに保存し，ランチャーが次のエンドポイントでホストと受け渡します．
-
-| エンドポイント | 内容 |
-| --- | --- |
-| `GET /openverse/version` | ホストのバージョン |
-| `POST /openverse/name` | プレイヤーの名前をホストに送る |
-| `POST /openverse/decks` | デッキをホストに送り，ホストにある同じプレイヤーのデッキと置き換える |
-| `POST /openverse/decks/changes` | デッキをホストに送る．ホストに無いデッキと，ホストにあるものより新しいデッキだけが取り込まれる |
-| `GET /openverse/decks` | ホストにあるデッキを取得する (削除したものも含む) |
-
-デッキのエンドポイントにはヘッダ`UDID`が必要です．参加する側のランチャーは，ゲームを起動する前にホストのデッキを取り込んでから，参加する側のデッキをホストに送ります．ゲームの起動中は10秒ごとに，終了後にもう一度，ホストのデッキを取り込みます．起動中にデッキビルダーで保存したデッキは，`/openverse/decks/changes`で送ります．
-
-デッキの番号 (`deck_no`) はPCごとに付けるため，同じデッキでも異なることがあります．同じデッキかどうかは作成日時で判定し，内容が異なる場合は後から変更したほうを残します．
-
-### 言語
-
-クライアントは表示言語をHTTPヘッダ`LANGUAGE`で送りますが，サーバーは参照せず，すべての言語に同じ応答を返します．サーバーが返す文章のうち，ギルド画面の状態とスターターデッキの名前は日本語と英語を併記し，大会上位デッキの名前と説明は英語で返します．
-
-## ネットワーク
-
-ランチャーは，Steamからインストールしたゲームを複製し，複製の`Assembly-CSharp.dll`に書かれた接続先を次のように変えて起動します．元のゲームとWindowsの設定は変更しないため，管理者権限は不要です．
-
-| 元の接続先 | 変更後 |
+| 変更前 | 変更後 |
 | --- | --- |
 | `https://utoongaize.shadowverse.jp/shadowverse/` (API) | `http://<ホスト>/shadowverse/` |
 | `https://shadowverse-portal.com/api/v1/game_api/` (デッキコード) | `http://<ホスト>/api/v1/game_api/` |
 | `https://shadowverse.akamaized.net/` (CDN) | `http://<アセットの配信元>/` |
-| `wss://` (対戦) | `ws://` |
+| `wss://` (バトル) | `ws://` |
 
-接続先の他に，カード一覧の表示も変えます (`ClientPatch`)．
+## アセットの配信
 
-- デッキ編集などのカード一覧に，所持している特殊カードを表示しない
-- アンリミテッド解放がオンの場合は，デッキ編集に全クラスのカードを表示する ([unlock.md](unlock.md#全クラスのカード))
+クライアントは，受信したアセット一覧の言語が保存済みのアセットと異なる場合，保存済みのアセットを削除します．そのため，ランチャーは参加者のPCでもアセット配信専用のサーバーを起動し，不足しているファイルだけをホストから取得します (アセット一覧が無いPCでは，すべてホストから取得する)．
 
-バトルサーバーのアドレスには，クライアントがAPIに接続したときのアドレスを使います．APIの本文はAESで暗号化したままですが，HTTPとWebSocketの通信自体は暗号化しません．
+## デッキの同期
 
-参加する側は，ランチャーにホストのアドレスを入力します．ホストへの接続方法は次のどちらかです．
+参加者のデッキは各自のPCに保存され，ランチャーがホストと同期します (`DeckSync`)．プレイヤーは`UDID`ヘッダの値で識別します．
 
-- VPN: ポートの開放は不要
-- 直接接続: ホスト側でTCPの3001番を開放する
+- ゲームの起動前: ホスト側の変更をローカルにマージし，その結果でホスト側のデッキを置き換える (前回，接続が切れてマージできなかった変更を失わないため)
+- ゲームの起動中: 10秒ごと，およびデッキビルダーでの保存直後に，双方の変更をマージする
+- ゲームの終了後: ホスト側の変更をローカルにマージする
 
-### アセットの配信元
+`deck_no`はPCごとに異なるため，デッキは作成日時で識別します．内容と並び順は，それぞれ更新日時の新しいほうを採用します (`DeckStore.Merge`)．
 
-アセット (画像，音声など) は，ゲームが各PCに保存したファイルから配信します．クライアントは，別の言語のアセットの一覧を受け取ると，保存済みのファイルを削除します．そのため，参加する側のPCにアセットの一覧があれば，そのPCでもアセット配信専用のサーバーを起動し，足りないファイルだけをホストから取得します．
+## デッキコードと共有用URL
 
-## バトルエンジン
+発行から30日が経過したデッキコードは，サーバーの起動時に削除されます．デッキビルダーは，発行したデッキコードを，最後に参加したホストとローカルに登録します．
 
-バトルサーバーは，受け取ったメッセージを相手のクライアントへ渡します．公式サーバーが書き加えていた値 (コスト，条件への回答など) はメッセージに含まれないため，クライアントのバトルエンジンをサーバー上で動かし，同じ試合を再現して値を求めます．仕様は[desync.md](desync.md)に記載しています．
+共有用URLはゲーム内で生成されるQRコードと同じ形式で，デッキの内容が含まれるため，どのホストでも読み込めます．
 
-エンジンの使い方は，環境変数`OPENVERSE_ENGINE_ROLE`で指定します．
+```
+https://shadowverse-portal.com/deck/1.<クラス>.<カード>.<カード>...?lang=ja
+```
 
-| 値 | 動作 |
+クラスは1〜8 (エルフ，ロイヤル，ウィッチ，ドラゴン，ネクロマンサー，ヴァンパイア，ビショップ，ネメシスの順) です．カードは，カードIDを64進数で表した5文字です (`0`〜`9`，`A`〜`Z`，`a`〜`z`，`-`，`_`の順)．
+
+## OpenVerse独自のエンドポイント
+
+| エンドポイント | 内容 |
 | --- | --- |
-| `Observe` | 試合を再現してログに記録する．相手に送るメッセージには，受け取ったメッセージから特定できないカードIDだけを補う |
-| `AdviseCost` | `Observe`に加えて，コスト，ステータス，スペルブースト，付与された能力などを補う |
-| `AnswerBlanks` (既定) | `AdviseCost`に加えて，条件への回答を補う |
+| `GET /openverse/version` | バージョンを返す |
+| `GET /openverse/status` | ルーム数，メモリ使用量などを返す．`127.0.0.1`へのリクエストにだけ応答する |
+| `POST /openverse/name` | プレイヤー名を設定する |
+| `GET /openverse/decks` | プレイヤーのデッキを返す (削除済みのものを含む) |
+| `POST /openverse/decks` | プレイヤーのデッキを，送信されたデッキで置き換える |
+| `POST /openverse/decks/changes` | 送信されたデッキのうち，新しい変更だけをマージする |
+| `POST /openverse/deckcode` | `clan`，`deck_format`，`cardID`を送信するとデッキコードを発行し，`deck_code`を送信するとデッキを返す |
 
-`AnswerBlanks`以外では，数を問い合わせる条件の一部に回答できず，相手のクライアントでその能力が発動しません．
+デッキのエンドポイントには`UDID`ヘッダが必要です．
+
+`POST /openverse/deckcode`の`clan`は，[共有用URL](#デッキコードと共有用url)のクラスと同じ番号です．`deck_format`には`1`を指定します ([デッキAPI](protocol.md#デッキapi)の`deck_format`とは番号が異なり，読み込み時には使用されない)．
 
 ## データの保存先
 
-`%LOCALAPPDATA%\OpenVerse`に保存します．Linuxのパッケージでは`/var/lib/openverse`に保存し，`apt purge`で削除すると，このフォルダも消えます．
+Windowsでは`%LOCALAPPDATA%\OpenVerse`，Linuxのパッケージでは`/var/lib/openverse`です．アンインストールしてもデッキと設定は残りますが，Linuxの`apt purge`ではすべて削除されます．
 
 | 名前 | 内容 |
 | --- | --- |
 | `openverse.db` | デッキ，アンリミテッド解放の状態 |
 | `deckcodes.db` | デッキコード |
-| `card_master_full.csv.gz` | カードマスター |
-| `engine` | エンジンのDLLと，効果で加わるカードの一覧 |
-| `client` | ゲームの複製 |
-| `decker` | デッキビルダーで使うカード名などの一覧 |
-| `log` | ログ |
-| `settings.json`，`decker.json` | ランチャーとデッキビルダーの設定 |
-
-カードマスターと，`engine`と`decker`の中身は配布物に含まれず，起動するときに各PCのゲームから用意します．配信するアセットの一覧 (`openverse-bundles.csv`) だけは，ゲームのデータフォルダに保存します．
-
-Windowsで`openverse.db`が無い場合は，0.3.0から0.4.0の保存先 (`%USERPROFILE%\AppData\LocalLow\Cygames\Shadowverse`) にあるファイルをコピーして使います．
-
-古いバージョン (0.4.0以前) のデッキの移動をインストーラーで選ぶと，ランチャー (`OpenVerse.exe --move-decks`) がデッキを`openverse.db`に加えます．移動元のフォルダの既定は，Windowsに残る起動の記録から見つけた，デッキのある古いバージョンのフォルダで，見つからない場合はゲームのデータフォルダです．
-
-| 移動元のファイル | 作成日時の同じデッキが既にある場合 |
-| --- | --- |
-| 選んだフォルダの`openverse.db`，`server\openverse.db` | 加えない |
-| 選んだフォルダの`decks.json` (ホストに参加して作ったデッキ) | 内容が違えば両方を残す |
-| ゲームのデータフォルダの`openverse.db` (前回の引き継ぎの後に変更されたデッキ) | 内容が違えば両方を残す |
-
-このバージョンで変更または削除したデッキは変わりません．読み込んだファイルは名前の末尾に`.old`を付けて残しますが，ゲームのデータフォルダのファイルは名前を変えません．
+| `card_master_full.csv.gz` | カードマスター (ゲームデータから生成) |
+| `engine` | バトルエンジンのDLL (ゲームからコピー) |
+| `client` | ゲームのコピー |
+| `decker` | デッキビルダーで使用するカード名など |
 
 ## 設定
 
-サーバーの主な環境変数です．対戦に関わるものは[desync.md](desync.md#設定)に記載しています．
+環境変数で指定します．Linuxのパッケージでは，設定名がある変数は`sudo openverse config 設定名 値`で変更できます (`default`を指定するとデフォルト値に戻る)．他の変数は`/etc/default/openverse`に記述し，`sudo openverse restart`で反映します．
 
-| 変数 | 既定 | 内容 |
-| --- | --- | --- |
-| `OPENVERSE_PORT` | なし | ポート番号．ランチャーは3001番から順に空いている番号を，`openverse_amd64.deb`は3001番を設定する |
-| `OPENVERSE_DATA` | `%LOCALAPPDATA%\OpenVerse` | 上記のデータの保存先 |
-| `OPENVERSE_DECK_DB` | 上記の`openverse.db` | デッキの保存先 |
-| `OPENVERSE_BUNDLE_DIR` | ゲームのデータフォルダ | 配信するアセットの場所 |
-| `OPENVERSE_ASSETS_ONLY` | なし | `1`にすると，そのPCにだけアセットを配信し，他の機能は動かさない |
-| `OPENVERSE_ASSET_FALLBACK` | なし | そのPCに無いアセットの取得元 (`http://host:port`) |
-| `OPENVERSE_NAME` | Steamの名前 | ホストのプレイヤーの名前 |
-| `OPENVERSE_NODE_URL` | なし | バトルサーバーのアドレス (`host:port`)．トンネル経由などでAPIのアドレスと違うときに指定する |
-
-Linuxのパッケージでは，`openverse`コマンドで次の設定を変えられます．値は`/etc/default/openverse`に保存し，サーバーが動いていれば再起動して反映します．
-
-| 設定 | 変数 | 既定 | 値 |
+| 変数 | 設定名 | デフォルト値 | 内容 |
 | --- | --- | --- | --- |
-| `port` | `OPENVERSE_PORT` | `3001` | 1024から65535 |
-| `rooms` | `OPENVERSE_ENGINE_PAIRS` | `auto` | 同時に使えるルームの上限 (1から1000)．空きメモリから決まる数のほうが少なければ，そちらが上限になる．`auto`では空きメモリだけで決まる |
-| `battle-address` | `OPENVERSE_NODE_URL` | `none` | `host:port` |
-| `log-frames` | `OPENVERSE_LOG_FRAMES` | `off` | `on`にすると，対戦のメッセージをすべてログに残す |
+| `OPENVERSE_PORT` | `port` | `3001` | ポート番号 |
+| `OPENVERSE_ENGINE_PAIRS` | `rooms` | `auto` | [ルーム数の上限](#ルーム数の上限)．`auto`では空きメモリだけで決まる |
+| `OPENVERSE_NODE_URL` | `battle-address` | `none` | バトルサーバーのアドレス (`host:port`)．トンネル経由など，APIと異なるときに指定する |
+| `OPENVERSE_LOG_FRAMES` | `log-frames` | `off` | 対戦のメッセージをすべてログに出力する (`on`または`off`) |
+| `OPENVERSE_DATA` | | 上記の保存先 | データの保存先 (Linuxのパッケージでは変更不可) |
+| `OPENVERSE_BUNDLE_DIR` | | ゲームのデータフォルダ | 配信するアセットのフォルダ |
+| `OPENVERSE_ASSET_FALLBACK` | | | ローカルに無いアセットの取得元 (`http://host:port`) |
+| `OPENVERSE_ENGINE_ROLE` | | `AnswerBlanks` | [ミラー](desync.md#サーバーでの対戦の再現-ミラー)で補完する範囲．`Observe`はカードIDのみ，`AdviseCost`はコストやステータスなども，`AnswerBlanks`は能力の発動条件も補完する |
+| `OPENVERSE_SPIN` | | `0` | `1`にすると，[`spin`](desync.md#乱数の消費回数)を送信する |
+| `OPENVERSE_DESYNC` | | `warn` | `stop`にすると，盤面が2回連続で一致しなかった対戦を無効試合にする |
+| `OPENVERSE_PEER_TIMEOUT` | | `0` | 45秒間応答が無いクライアントを切断とみなし，対戦を終了する (`1`で有効) |
 
-他の変数は，`/etc/default/openverse`に`変数=値`の行を書き加え，`sudo openverse restart`で反映します．サービスが書き込めるのは`/var/lib/openverse`だけなので，`OPENVERSE_DATA`と`OPENVERSE_DECK_DB`は変えられません．
+### ルーム数の上限
 
-`openverse status`は，`GET /openverse/status`から，起動した時刻，使用中のルームの数と上限，メモリの使用量，エンジンが動いているかを読みます．このエンドポイントは，同じマシンから`127.0.0.1`宛てに送られたリクエストにだけ応答します．
+上限は，1ルームあたり250 MB ([ミラー](desync.md#サーバーでの対戦の再現-ミラー)の実行に使用する) として，空きメモリから算出します (1 GBは他の用途に確保する)．上限に達している場合，ルームの作成リクエストには結果コード`1754`を返します．
 
-## 配布
+確保したメモリは次の対戦で再利用し，サーバーを終了するまで解放しません．
 
-| ファイル | 内容 |
-| --- | --- |
-| `OpenVerse-Setup.exe` | Windowsのインストーラー．ランチャー (`OpenVerse.exe`)，サーバー (`OpenVerse.Api.exe`)，デッキビルダー (`openverse-decker.exe`) をユーザーのフォルダにインストールする |
-| `openverse_amd64.deb` | DebianとUbuntuのパッケージ．サーバーと`openverse`コマンドを`/usr/lib/openverse`にインストールし，サーバーをsystemdのサービス (`openverse.service`) として動かす |
+## ビルド方法
 
-更新するときは，Windowsでは新しい`OpenVerse-Setup.exe`を実行し，Linuxでは`sudo openverse update`を使います．このコマンドは，GitHubで公開されている最新の`openverse_amd64.deb`をダウンロードし，ハッシュを確かめてからインストールします．ファイルを指定してインストールする場合は，`sudo openverse update ./openverse_amd64.deb`を使います．Windowsでは，アンインストールしてもデッキと設定は残ります．
+Windowsで`build-release.ps1`を実行すると，`OpenVerse-Setup.exe`と`openverse_amd64.deb`が生成されます．
 
-どちらのファイルにも，同梱しているライブラリのライセンスが`licenses`フォルダに入っています．
+必要なもの:
 
-Linuxのサーバーには，ゲームのあるPCで用意したデータが必要です．Windowsで「ホストになる」を押して一度ゲームを起動した後，`%LOCALAPPDATA%\OpenVerse`の`card_master_full.csv.gz`と`engine`フォルダをサーバーにコピーし，`sudo openverse import コピー先のフォルダ`で`/var/lib/openverse`に取り込みます．
+- .NET 10 SDK
+- PowerShell 7以降
+- バトルエンジンのDLL: 「ホストになる」でゲームを起動し，`%LOCALAPPDATA%\OpenVerse\engine`のDLLを`src/OpenVerse.Engine/lib/`にコピーする
 
-どちらのファイルも，Windowsで`build-release.ps1`を実行すると作成できます．.NET 10 SDK，PowerShell 7以降，クライアントのエンジンのDLLが必要です．DLLは，一度ゲームを起動したPCの`%LOCALAPPDATA%\OpenVerse\engine`から`src/OpenVerse.Engine/lib/`にコピーします (`framework`と`tables`フォルダは不要)．
+`OpenVerse.Api`を直接起動する場合は，`OPENVERSE_PORT`を設定してください．設定しない場合，カードマスターの生成とバトルエンジンの起動は行われません．
